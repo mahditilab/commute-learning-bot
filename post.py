@@ -19,6 +19,30 @@ ABSTRACT_MAX = 380
 
 LLM_KEY = os.environ.get("LLM_API_KEY", "")
 LLM_MODEL = "claude-haiku-5-5"
+BOARD_TOOL = {
+    "name": "publish_board",
+    "description": "Submit the finished news board.",
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "items": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "section": {"type": "string", "enum": ["ai", "java"]},
+                        "headline": {"type": "string"},
+                        "summary": {"type": "string"},
+                        "url": {"type": "string"},
+                    },
+                    "required": ["section", "headline", "summary", "url"],
+                },
+            },
+            "takeaway": {"type": "string"},
+        },
+        "required": ["items", "takeaway"],
+    },
+}
 BOARD_PROMPT = """You write a short developer news board for people reading on their commute.
 Rules:
 - Simple English: short sentences, everyday words, explain any jargon in a few words.
@@ -26,8 +50,7 @@ Rules:
 - Pick 3 items for section "ai" and 3 for section "java" (the AI episode text covers several stories: you may split it into separate items that all use the episode url).
 - headline: max 8 words. summary: one sentence, max 25 words, say why it matters.
 - takeaway: one short sentence telling the reader what to try today.
-Reply with JSON only, no markdown:
-{"items":[{"section":"ai|java","headline":"...","summary":"...","url":"..."}],"takeaway":"..."}
+Call the publish_board tool with the result.
 
 CANDIDATES:
 """
@@ -130,13 +153,18 @@ def llm_board(candidates):
     r = requests.post(
         "https://api.anthropic.com/v1/messages",
         headers={"x-api-key": LLM_KEY, "anthropic-version": "2023-06-01"},
-        json={"model": LLM_MODEL, "max_tokens": 1500, "messages": [{"role": "user", "content": BOARD_PROMPT + text}]},
+        json={
+            "model": LLM_MODEL,
+            "max_tokens": 1500,
+            "tools": [BOARD_TOOL],
+            "tool_choice": {"type": "tool", "name": "publish_board"},
+            "messages": [{"role": "user", "content": BOARD_PROMPT + text}],
+        },
         timeout=60,
     )
     if not r.ok:
         raise RuntimeError(f"Anthropic API {r.status_code}: {r.text[:300]}")
-    raw = "".join(b.get("text", "") for b in r.json()["content"] if b["type"] == "text")
-    board = json.loads(raw[raw.index("{") : raw.rindex("}") + 1])
+    board = next(b["input"] for b in r.json()["content"] if b["type"] == "tool_use")
     allowed = {u for _, _, u in candidates}
     board["items"] = [i for i in board["items"] if i["url"] in allowed]
     if not board["items"]:
