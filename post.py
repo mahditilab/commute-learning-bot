@@ -8,7 +8,8 @@ from html import escape, unescape
 import requests
 
 TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")
-CHAT_ID = "@daily_persian_tech_news"
+CHAT_ID = "@Java_talks_ir"
+TOPIC_ID = 18988
 
 AI_BRIEF = "https://aidailybrief.ai"
 JAM_FEED = "https://blog.jetbrains.com/idea/tag/java-annotated/feed/"
@@ -101,6 +102,7 @@ def send(text):
         f"https://api.telegram.org/bot{TOKEN}/sendMessage",
         data={
             "chat_id": CHAT_ID,
+            "message_thread_id": TOPIC_ID,
             "parse_mode": "HTML",
             "text": text,
             "link_preview_options": json.dumps({"is_disabled": True}),

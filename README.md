@@ -1,6 +1,6 @@
 # Commute Learning bot
 
-Posts a short weekday digest to the Telegram channel [@daily_persian_tech_news](https://t.me/daily_persian_tech_news):
+Posts a short weekday digest to the Telegram group [@Java_talks_ir](https://t.me/Java_talks_ir), topic `18988`:
 
 - AI in Dev: newest [AI Daily Brief](https://aidailybrief.ai) episode (title + abstract + link)
 - Java & Spring: one article per day from the latest [Java Annotated Monthly](https://blog.jetbrains.com/idea/tag/java-annotated/) (title + abstract + link)
@@ -11,7 +11,7 @@ Message language: English.
 ## Setup
 
 1. Create a bot with [@BotFather](https://t.me/BotFather) and copy the token.
-2. Add the bot as an **admin** of the channel (permission: post messages).
+2. Add the bot to the group (admin if the topic is restricted) so it can post in the topic.
 3. Add the token as a repo secret named `TELEGRAM_BOT_TOKEN` (Settings > Secrets and variables > Actions).
 
 The token is only ever read from the environment, never hardcoded.
@@ -41,5 +41,8 @@ Cron `0 6 * * 1-5` (Mon–Fri 06:00 UTC). Edit `.github/workflows/daily.yml` to 
 - The JetBrains blog sits behind a bot challenge that blocks some IPs (it blocked my laptop, not GitHub's runners). If it ever blocks the runner, the Java entry falls back to the issue link without an abstract.
 
 ## Customise
+
+Target group and topic: `CHAT_ID` and `TOPIC_ID` at the top of `post.py`.
+
 
 Edit `TAKEAWAYS` in `post.py`; they rotate by day.
