@@ -25,4 +25,5 @@ jobs:
       - run: python post.py
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
           DRY_RUN: ${{ inputs.dry_run && '1' || '' }}
