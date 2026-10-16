@@ -2,7 +2,7 @@ name: Daily Telegram Post
 
 on:
   schedule:
-    - cron: '0 6 * * 1-5'   # Mon–Fri 06:00 UTC
+    - cron: '30 4 * * *'     # daily 08:00 Iran time (UTC+3:30, no DST)
   workflow_dispatch:         # manual trigger for testing
     inputs:
       dry_run:

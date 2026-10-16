@@ -1,6 +1,6 @@
 # Commute Learning bot
 
-Posts a short weekday digest to the Telegram group [@Java_talks_ir](https://t.me/Java_talks_ir), topic `18988`:
+Posts a short daily digest to the Telegram group [@Java_talks_ir](https://t.me/Java_talks_ir), topic `18988`:
 
 - AI in Dev: newest [AI Daily Brief](https://aidailybrief.ai) episode (title + abstract + link)
 - Java & Spring: one article per day from the latest [Java Annotated Monthly](https://blog.jetbrains.com/idea/tag/java-annotated/) (title + abstract + link)
@@ -33,7 +33,7 @@ DRY_RUN=1 python post.py   # print only; drop DRY_RUN and set TELEGRAM_BOT_TOKEN
 
 ## Schedule
 
-Cron `0 6 * * 1-5` (Mon–Fri 06:00 UTC). Edit `.github/workflows/daily.yml` to change. GitHub cron can run a few minutes late.
+Cron `30 4 * * *` (daily 04:30 UTC = 08:00 Iran time). Edit `.github/workflows/daily.yml` to change. GitHub cron can run a few minutes late.
 
 ## Notes
 
