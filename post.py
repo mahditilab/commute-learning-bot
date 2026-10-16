@@ -135,7 +135,7 @@ def llm_board(candidates):
     )
     if not r.ok:
         raise RuntimeError(f"Anthropic API {r.status_code}: {r.text[:300]}")
-    raw = r.json()["content"][0]["text"]
+    raw = "".join(b.get("text", "") for b in r.json()["content"] if b["type"] == "text")
     board = json.loads(raw[raw.index("{") : raw.rindex("}") + 1])
     allowed = {u for _, _, u in candidates}
     board["items"] = [i for i in board["items"] if i["url"] in allowed]
