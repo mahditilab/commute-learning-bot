@@ -4,6 +4,11 @@ on:
   schedule:
     - cron: '0 6 * * 1-5'   # Mon–Fri 06:00 UTC
   workflow_dispatch:         # manual trigger for testing
+    inputs:
+      dry_run:
+        description: Print the message instead of posting it
+        type: boolean
+        default: false
 
 jobs:
   post:
@@ -20,3 +25,4 @@ jobs:
       - run: python post.py
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          DRY_RUN: ${{ inputs.dry_run && '1' || '' }}
