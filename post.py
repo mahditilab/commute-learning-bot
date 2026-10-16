@@ -61,7 +61,7 @@ def get_java(day):
         body = re.search(r"<content:encoded><!\[CDATA\[(.*?)\]\]>", item, re.S).group(1)
         pool = []
         for section in body.split("<h2")[1:]:
-            if section.lstrip(" >").startswith(JAM_SECTIONS):
+            if re.sub(r"^[^>]*>", "", section).startswith(JAM_SECTIONS):
                 pool += re.findall(r'<li><a href="(http[^"]+)"[^>]*>(.*?)</a></li>', section)
         for i in range(len(pool)):
             url, title = pool[(day + i) % len(pool)]
