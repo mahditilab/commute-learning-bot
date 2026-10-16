@@ -12,7 +12,7 @@ CHAT_ID = "@daily_persian_tech_news"
 
 AI_BRIEF = "https://aidailybrief.ai"
 JAM_FEED = "https://blog.jetbrains.com/idea/tag/java-annotated/feed/"
-JAM_SECTIONS = ("Java News", "Java Tutorials", "Languages")
+JAM_SECTIONS = ("Java News", "Java Tutorials")
 ABSTRACT_MIN = 80
 ABSTRACT_MAX = 380
 
@@ -66,6 +66,7 @@ def get_java(day):
                 pool += re.findall(r'<li><a href="(http[^"]+)"[^>]*>(.*?)</a></li>', section)
         for i in range(len(pool)):
             url, title = pool[(day + i) % len(pool)]
+            url = unescape(url).split("?utm_")[0]
             try:
                 abstract = shorten(meta_description(get(url)))
             except requests.RequestException:
@@ -81,7 +82,7 @@ def entry(emoji, label, title, abstract, link):
     body = f"{emoji} <b>{label}:</b> {escape(title, quote=False)}\n"
     if abstract:
         body += f"{escape(abstract, quote=False)}\n"
-    return body + link
+    return body + escape(link, quote=False)
 
 
 def build_message(today):
