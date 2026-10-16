@@ -13,6 +13,7 @@ CHAT_ID = "@daily_persian_tech_news"
 AI_BRIEF = "https://aidailybrief.ai"
 JAM_FEED = "https://blog.jetbrains.com/idea/tag/java-annotated/feed/"
 JAM_SECTIONS = ("Java News", "Java Tutorials", "Languages")
+ABSTRACT_MIN = 80
 ABSTRACT_MAX = 380
 
 TAKEAWAYS = [
@@ -69,7 +70,7 @@ def get_java(day):
                 abstract = shorten(meta_description(get(url)))
             except requests.RequestException:
                 continue
-            if abstract:
+            if len(abstract) >= ABSTRACT_MIN:
                 return unescape(re.sub("<[^>]+>", "", title)), abstract, url
         return "Java Annotated Monthly", "", issue_link
     except (requests.RequestException, AttributeError, IndexError):
