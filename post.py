@@ -133,7 +133,8 @@ def llm_board(candidates):
         json={"model": LLM_MODEL, "max_tokens": 1500, "messages": [{"role": "user", "content": BOARD_PROMPT + text}]},
         timeout=60,
     )
-    r.raise_for_status()
+    if not r.ok:
+        raise RuntimeError(f"Anthropic API {r.status_code}: {r.text[:300]}")
     raw = r.json()["content"][0]["text"]
     board = json.loads(raw[raw.index("{") : raw.rindex("}") + 1])
     allowed = {u for _, _, u in candidates}
