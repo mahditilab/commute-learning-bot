@@ -2,6 +2,7 @@
 import json
 import os
 import re
+from collections import Counter
 from datetime import date
 from html import escape, unescape
 
@@ -215,33 +216,34 @@ def visible_len(html):
 
 def llm_board(candidates):
     text = "\n\n".join(f"TITLE: {c['title']}\nURL: {c['url']}\nTEXT: {c['text'] or c['abstract']}" for c in candidates)
-    r = requests.post(
-        "https://api.anthropic.com/v1/messages",
-        headers={"x-api-key": LLM_KEY, "anthropic-version": "2023-06-01"},
-        json={
-            "model": LLM_MODEL,
-            "max_tokens": 8000,
-            "tools": [BOARD_TOOL],
-            "tool_choice": {"type": "tool", "name": "publish_board"},
-            "messages": [{"role": "user", "content": BOARD_PROMPT + text}],
-        },
-        timeout=90,
-    )
-    if not r.ok:
-        raise RuntimeError(f"Anthropic API {r.status_code}: {r.text[:300]}")
-    data = r.json()
-    if MODE == "dry-run":
-        u = data["usage"]
-        print(f"LLM usage: {u['input_tokens']} input, {u['output_tokens']} output tokens")
-    board = next(b["input"] for b in data["content"] if b["type"] == "tool_use")
     allowed = {c["url"] for c in candidates}
-    if MODE == "dry-run":
-        dropped = [i["url"] for i in board["items"] if i["url"] not in allowed]
-        print(f"LLM returned {len(board['items'])} items, dropped urls: {dropped}")
-    board["items"] = [i for i in board["items"] if i["url"] in allowed]
-    if not board["items"]:
-        raise ValueError("LLM returned no usable items")
-    return board
+    for attempt in (1, 2):
+        r = requests.post(
+            "https://api.anthropic.com/v1/messages",
+            headers={"x-api-key": LLM_KEY, "anthropic-version": "2023-06-01"},
+            json={
+                "model": LLM_MODEL,
+                "max_tokens": 8000,
+                "tools": [BOARD_TOOL],
+                "tool_choice": {"type": "tool", "name": "publish_board"},
+                "messages": [{"role": "user", "content": BOARD_PROMPT + text}],
+            },
+            timeout=90,
+        )
+        if not r.ok:
+            raise RuntimeError(f"Anthropic API {r.status_code}: {r.text[:300]}")
+        data = r.json()
+        board = next(b["input"] for b in data["content"] if b["type"] == "tool_use")
+        items = [i for i in board.get("items", []) if i.get("url") in allowed]
+        sections = Counter(i["section"] for i in items)
+        if MODE == "dry-run":
+            u = data["usage"]
+            print(f"LLM attempt {attempt}: {u['input_tokens']} input, {u['output_tokens']} output tokens, "
+                  f"stop={data.get('stop_reason')}, items={dict(sections)}, takeaway={'takeaway' in board}")
+        if board.get("takeaway") and sections["ai"] >= 1 and sections["java"] >= 2:
+            board["items"] = items
+            return board
+    raise ValueError("LLM returned an incomplete board twice")
 
 
 def build_board(today):
