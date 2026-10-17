@@ -202,7 +202,9 @@ def llm_board(candidates):
     if not r.ok:
         raise RuntimeError(f"Anthropic API {r.status_code}: {r.text[:300]}")
     data = r.json()
-    print(f"LLM usage: {data['usage']}")
+    if MODE == "dry-run":
+        u = data["usage"]
+        print(f"LLM usage: {u['input_tokens']} input, {u['output_tokens']} output tokens")
     board = next(b["input"] for b in data["content"] if b["type"] == "tool_use")
     allowed = {u for _, _, u in candidates}
     board["items"] = [i for i in board["items"] if i["url"] in allowed]
