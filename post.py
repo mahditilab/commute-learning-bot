@@ -78,12 +78,13 @@ DEFAULT_TAKEAWAY = "امروز یکی از موضوع‌های بالا را د�
 
 # sentences that refer to the source itself are deleted from the output
 FORBIDDEN = re.compile(
-    r"این (بخش|گفتار|مقاله|پادکست|قسمت|سخنرانی|تحلیل|متن|صفحه|ارائه|برنامه|گزارش|نوشته)|گزارش می‌گوید|نویسنده|به گفته این|منبع(?![\u200c ]?باز)"  # "منبع" = the source, but keep "منبع‌باز" (open source)
+    r"این (بخش|گفتار|مقاله|پادکست|قسمت|سخنرانی|تحلیل|متن|صفحه|ارائه|برنامه|گزارش|نوشته|خلاصه)|گزارش می‌گوید|نویسنده|به گفته این|منبع(?![\u200c ]?باز)|(?:^|\s)متن (?:همچنین|نیز)\s|(?:^|\s)متن (?:استدلال|اشاره|توضیح|می‌گوید|نشان|بیان|معرفی|مرور|تأکید)"  # "منبع" = the source, but keep "منبع‌باز" (open source)
 )
 
 # a flagged phrase used as an adverbial ("در این گفتار", "به گفته منبع،") is cut out and the sentence is kept
 SOURCE_PHRASE = re.compile(
-    r"(?:به گفته|بر اساس|طبق|در|از|توسط)\s+(?:این (?:بخش|گفتار|مقاله|پادکست|قسمت|سخنرانی|تحلیل|متن|صفحه|ارائه|برنامه|گزارش|نوشته)|منبع(?![\u200c ]?باز))[،,]?\s*"
+    r"(?:به گفته|بر اساس|طبق|در|از|توسط)\s+(?:این (?:بخش|گفتار|مقاله|پادکست|قسمت|سخنرانی|تحلیل|متن|صفحه|ارائه|برنامه|گزارش|نوشته|خلاصه)|منبع(?![\u200c ]?باز))[،,]?\s*"
+    r"|(?:به گفته|بر اساس|طبق)\s+متن(?![\u200c ]?باز)[،,]?\s*"
 )
 
 TAKEAWAYS = [
@@ -97,7 +98,7 @@ TAKEAWAYS = [
 FA_DIGITS = str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹")
 FA_MONTHS = "فروردین اردیبهشت خرداد تیر مرداد شهریور مهر آبان آذر دی بهمن اسفند".split()
 FA_WEEKDAYS = "دوشنبه سه‌شنبه چهارشنبه پنج‌شنبه جمعه شنبه یکشنبه".split()  # indexed by date.weekday()
-PERSIAN = re.compile(r"[؀-ۿ]")
+PERSIAN = re.compile(r"[\u0622-\u06CC]")  # Persian/Arabic letters only (not ؛ ، ؟)
 # Persian letter -> Latin letters, enough to compare how a name sounds (vowel letters are dropped)
 FA_TO_LATIN = dict(zip("بپتثجچحخدذرزژسشصضطظغفقکگلمنه", "b p t t j ch h kh d z r z zh s sh s z t z gh f q k g l m n h".split()))
 NAME = re.compile(r"\b[A-Z][a-zñéáíóúü]+(?: [A-Z][a-zñéáíóúü]+)+\b")  # a Latin full name
@@ -274,7 +275,7 @@ def restore_names(text, names):
             if len(target) >= 3 and PERSIAN.search(w) and skeleton(w) == target:
                 tail = re.search(r"[^\w\u200c]+$", w)
                 words[i] = part + (tail.group(0) if tail else "")
-    return " ".join(words)
+    return re.sub(r"\b([A-Za-z]+) \1\b", r"\1", " ".join(words))
 
 
 def drop_flagged(text):
