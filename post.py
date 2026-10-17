@@ -59,7 +59,7 @@ Rules:
 - Abbreviations: write the Persian expansion and put the abbreviation in parentheses the first time, e.g. مالکیت فکری (IP). Never leave an ambiguous abbreviation bare (IP means intellectual property here, not an IP address). Glossary: IP = مالکیت فکری، SaaS = نرم‌افزار به‌صورت سرویس، clean-room = بازسازی بدون استفاده از کد اصلی، vibe-coding = کدنویسی با دستور زبانی به هوش مصنوعی، agent = عامل هوشمند.
 - Write only about the facts and the topic, never about the source itself. Forbidden words and phrases: این بخش، این گفتار، این مقاله، این پادکست، این قسمت، این سخنرانی، نویسنده، به گفته این. State the facts directly, naming the person who said something when it matters.
 - People's names: write them ONLY in Latin letters, full name when known (Chamath Palihapitiya, Brandon Thomas), never transliterated into Persian and never mixed with Persian letters inside one word.
-- person field: if the item is mainly about what one named person said or did, put that person's full name in Latin letters in `person` (otherwise an empty string). The headline must NOT contain any person's name: the code adds the name in front as "Name: headline", so write a normal complete headline about the news itself. In summaries, names are written in Latin letters as usual.
+- person field: only for section "ai" items that are mainly about what one named person said or did: put that person's real full name in Latin letters (first and last name, capitalized) in `person`; otherwise an empty string. Always empty for "java" items. The headline must NOT contain any person's name: the code adds the name in front as "Name: headline", so write a normal complete headline about the news itself. In summaries, names are written in Latin letters as usual.
 - Never attribute a talk, article or idea to a person unless the text explicitly says that person gave or wrote it. Never invent names.
 - JavaDoc, Javadoc and similar tool names stay in Latin letters (never جاوادوک).
 - Every sentence must be complete, grammatical Persian. If you cannot express an idea clearly in Persian, rephrase it simply or leave it out.
@@ -74,12 +74,14 @@ Call the publish_board tool with the result, and always fill every item complete
 CANDIDATES:
 """
 
+NAME = re.compile(r"[A-Z][a-zñéáíóúü'’.-]+( [A-Z][a-zñéáíóúü'’.-]+)+")  # a plausible Latin full name
+
 # phrases that refer to the source itself (or known bad spellings); a section containing them is regenerated
 FORBIDDEN = re.compile(r"این (بخش|گفتار|مقاله|پادکست|قسمت|سخنرانی|تحلیل|متن|صفحه|ارائه)|این (برنامه|گزارش|نوشته)|گزارش می‌گوید|نویسنده|به گفته این|جاوادوک")
 
 TASKS = {
-    "ai": 'Return 2 or 3 items, all with section "ai". The AI episode covers several stories: make one item per clearly distinct story, all using the episode url. Also write the takeaway: 1-2 short sentences with ONE concrete thing to try today, based on your first item. All items and the takeaway together must stay under 1500 Persian characters.',
-    "java": 'Return 3 or 4 items, all with section "java", each about a DIFFERENT article (one item per article, never two items with the same url): pick the most useful articles. Do not write a takeaway. All items together must stay under 1700 Persian characters.',
+    "ai": 'Return 2 or 3 items, all with section "ai". The AI episode covers several stories: make one item per clearly distinct story, all using the episode url. Also write the takeaway: 1-2 short sentences with ONE concrete thing to try today, based on your first item. All items and the takeaway together must stay under 1300 Persian characters.',
+    "java": 'Return 3 or 4 items, all with section "java", each about a DIFFERENT article (one item per article, never two items with the same url): pick the most useful articles. Do not write a takeaway. All items together must stay under 1500 Persian characters.',
 }
 
 TAKEAWAYS = [
@@ -267,13 +269,11 @@ def llm_section(section, candidates):
     best = None
     for attempt in (1, 2):
         board, data = call_llm(BOARD_PROMPT.replace("{task}", TASKS[section]) + text, BOARD_TOOL)
-        items, seen, broken = [], set(), False
+        items, seen = [], set()
         for i in board.get("items", []):
             if i.get("url") in allowed and i.get("section") == section and (section == "ai" or i["url"] not in seen):
                 person = snap_latin((i.get("person") or "").strip(), "", text)  # name spelling must come from the source
-                if re.search(r"[\u0600-\u06FF]", person):
-                    broken = True  # person must be Latin, otherwise the headline would lack its subject
-                elif person and person.split()[0] not in i["headline"]:
+                if section == "ai" and NAME.fullmatch(person) and person.split()[0] not in i["headline"]:
                     i["headline"] = f"{person}: {i['headline']}"
                 items.append(i)
                 seen.add(i["url"])
@@ -282,7 +282,7 @@ def llm_section(section, candidates):
             print(f"LLM {section} attempt {attempt}: {u['input_tokens']} in, {u['output_tokens']} out, "
                   f"stop={data.get('stop_reason')}, items={len(items)}/{len(board.get('items', []))}, "
                   f"takeaway={bool(board.get('takeaway'))}")
-        complete = not broken and len(items) >= (1 if section == "ai" else 2) and (section != "ai" or board.get("takeaway"))
+        complete = len(items) >= (1 if section == "ai" else 2) and (section != "ai" or board.get("takeaway"))
         if not complete:
             continue
         fields = " ".join(i[k] for i in items for k in ("headline", "summary", "why")) + board.get("takeaway", "")
