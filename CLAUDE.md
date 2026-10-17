@@ -21,7 +21,7 @@ A GitHub Actions cron job posts ONE Persian-language news message per day to Tel
 ## Modes (`MODE` env var, workflow input `mode`)
 | mode | effect |
 |---|---|
-| `dry-run` | prints the message and LLM token usage in the Actions log, sends nothing (default for manual runs and local runs) |
+| `dry-run` | prints the full LLM prompt, the raw LLM response (tool input JSON), input/output/total tokens, then the final message, in the Actions log; sends nothing (default for manual runs and local runs). test/live runs print only the final message. |
 | `test` | posts to the channel `@daily_persian_tech_news` |
 | `live` | posts to group `@Java_Talks_IR`, topic (message_thread_id) `18988`. The cron always runs `live`. |
 

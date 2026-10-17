@@ -327,10 +327,13 @@ def call_llm(content, tool):
     if not r.ok:
         raise RuntimeError(f"Anthropic API {r.status_code}: {r.text[:300]}")
     data = r.json()
-    if MODE == "dry-run":
+    result = next(b["input"] for b in data["content"] if b["type"] == "tool_use")
+    if MODE == "dry-run":  # full transparency in the (private) Actions log; never in test/live
         u = data["usage"]
-        print(f"LLM (single call): {u['input_tokens']} input, {u['output_tokens']} output tokens, stop={data.get('stop_reason')}")
-    return next(b["input"] for b in data["content"] if b["type"] == "tool_use")
+        print(f"===== PROMPT ({len(content)} chars) =====\n{content}")
+        print(f"===== RAW RESPONSE (tool input, stop={data.get('stop_reason')}) =====\n{json.dumps(result, ensure_ascii=False, indent=2)}")
+        print(f"===== TOKENS: {u['input_tokens']} input + {u['output_tokens']} output = {u['input_tokens'] + u['output_tokens']} total =====")
+    return result
 
 
 SEPARATOR = "\n\n" + "─" * 12 + "\n\n"
