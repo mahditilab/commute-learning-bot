@@ -2,8 +2,8 @@
 
 Posts a short daily digest to the Telegram group [@Java_talks_ir](https://t.me/Java_talks_ir), topic `18988`:
 
-- AI in Dev: newest [AI Daily Brief](https://aidailybrief.ai) episode (title + abstract + link)
-- Java & Spring: one article per day from the latest [Java Annotated Monthly](https://blog.jetbrains.com/idea/tag/java-annotated/) (title + abstract + link)
+- AI in Dev: newest [AI Daily Brief](https://aidailybrief.ai) episode (Persian summary + why it matters + link)
+- Java & Spring: 3-4 articles from the latest [Java Annotated Monthly](https://blog.jetbrains.com/idea/tag/java-annotated/) (Persian summary + why it matters + link)
 - A one-line "take away one thing" prompt
 
 Message language: English.
@@ -37,12 +37,13 @@ Cron `30 4 * * *` (daily 04:30 UTC = 08:00 Iran time). Edit `.github/workflows/d
 
 ## Notes
 
-- Abstracts are the pages' own meta descriptions (no LLM). Java picks need a description of 80+ characters; shorter ones are skipped.
-- The JetBrains blog sits behind a bot challenge that blocks some IPs (it blocked my laptop, not GitHub's runners). If it ever blocks the runner, the Java entry falls back to the issue link without an abstract.
+- One text-only message (limit 4,096 characters). The board is written in Persian by Claude from each article's real text (up to 3,500 characters per article); the model never invents links, since items must use a URL from the candidate list.
+- If the LLM call fails, the bot posts a plain English digest instead.
+- The JetBrains blog sits behind a bot challenge that blocks some IPs (it blocked my laptop, not GitHub's runners).
 
 ## Customise
 
 Targets for `live` and `test`: `TARGETS` at the top of `post.py`.
 
 
-Edit `TAKEAWAYS` in `post.py`; they rotate by day.
+`BOARD_PROMPT` in `post.py` controls style and item counts. `TAKEAWAYS` is only used by the English fallback digest.
