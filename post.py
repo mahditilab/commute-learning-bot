@@ -57,7 +57,6 @@ Rules:
 - Abbreviations: write the Persian expansion and put the abbreviation in parentheses the first time, e.g. مالکیت فکری (IP). Never leave an ambiguous abbreviation bare (IP means intellectual property here, not an IP address). Glossary: IP = مالکیت فکری، SaaS = نرم‌افزار به‌صورت سرویس، clean-room = بازسازی بدون استفاده از کد اصلی، vibe-coding = کدنویسی با دستور زبانی به هوش مصنوعی، agent = عامل هوشمند.
 - Write only about the facts and the topic, never about the source itself. Forbidden words and phrases: این بخش، این گفتار، این مقاله، این پادکست، این قسمت، این سخنرانی، نویسنده، به گفته این. State the facts directly, naming the person who said something when it matters.
 - Write people's names ONLY in Latin letters, full name when known (Chamath Palihapitiya, Brandon Thomas). Never transliterate a name into Persian (wrong: چمث پالیهاپیتیا) and never mix Persian and Latin letters inside one word.
-- Do NOT put any person's name in a headline. The headline states the news itself; the name goes in the summary in Latin letters. Example headline: "ارزش مالکیت فکری در نرم‌افزار از بین رفته است".
 - Never attribute a talk, article or idea to a person unless the text explicitly says that person gave or wrote it. Never invent names.
 - JavaDoc, Javadoc and similar tool names stay in Latin letters (never جاوادوک).
 - Every sentence must be complete, grammatical Persian. If you cannot express an idea clearly in Persian, rephrase it simply or leave it out.
@@ -224,28 +223,68 @@ def visible_len(html):
     return len(unescape(re.sub(r"<[^>]+>", "", html)))
 
 
+FIX_TOOL = {
+    "name": "fixed_headlines",
+    "description": "Submit the corrected headlines in the same order.",
+    "input_schema": {
+        "type": "object",
+        "properties": {"headlines": {"type": "array", "items": {"type": "string"}}},
+        "required": ["headlines"],
+    },
+}
+FIX_PROMPT = """Below are news headlines (Persian) with their summaries. In a headline, a person's name must be written in Latin letters. If a headline contains a person's name written in Persian letters (a transliteration), replace that name with the same name in Latin letters, spelled exactly as in the summary. If a headline has no such name, return it unchanged. Change nothing else: same words, same order, same wording.
+Return all headlines in the same order using the fixed_headlines tool.
+
+"""
+
+
+def call_llm(content, tool):
+    r = requests.post(
+        "https://api.anthropic.com/v1/messages",
+        headers={"x-api-key": LLM_KEY, "anthropic-version": "2023-06-01"},
+        json={
+            "model": LLM_MODEL,
+            "max_tokens": 8000,
+            "tools": [tool],
+            "tool_choice": {"type": "tool", "name": tool["name"]},
+            "messages": [{"role": "user", "content": content}],
+        },
+        timeout=90,
+    )
+    if not r.ok:
+        raise RuntimeError(f"Anthropic API {r.status_code}: {r.text[:300]}")
+    data = r.json()
+    return next(b["input"] for b in data["content"] if b["type"] == "tool_use"), data
+
+
+def fix_headlines(items):
+    """Narrow second pass: names written in Persian letters inside headlines become Latin. Best effort."""
+    try:
+        text = "\n\n".join(f"{n}. HEADLINE: {i['headline']}\nSUMMARY: {i['summary']}" for n, i in enumerate(items, 1))
+        out, data = call_llm(FIX_PROMPT + text, FIX_TOOL)
+        fixed = out["headlines"]
+        if len(fixed) != len(items) or not all(isinstance(h, str) and h.strip() for h in fixed):
+            raise ValueError("unexpected headline list")
+        if MODE == "dry-run":
+            u = data["usage"]
+            print(f"LLM headline fix: {u['input_tokens']} in, {u['output_tokens']} out")
+            for old, new in zip(items, fixed):
+                if old["headline"] != new:
+                    print(f"  headline changed: {old['headline']}  ->  {new}")
+        for i, h in zip(items, fixed):
+            i["headline"] = h
+    except Exception as e:  # keep the original headlines
+        print(f"headline fix skipped ({type(e).__name__}: {e})")
+    return items
+
+
 def llm_section(section, candidates):
     """Ask for one section of the board; returns (items, takeaway). Retries once if incomplete."""
     text = "\n\n".join(f"TITLE: {c['title']}\nURL: {c['url']}\nTEXT: {c['text'] or c['abstract']}" for c in candidates)
     allowed = {c["url"] for c in candidates}
     best = None
     for attempt in (1, 2):
-        r = requests.post(
-            "https://api.anthropic.com/v1/messages",
-            headers={"x-api-key": LLM_KEY, "anthropic-version": "2023-06-01"},
-            json={
-                "model": LLM_MODEL,
-                "max_tokens": 8000,
-                "tools": [BOARD_TOOL],
-                "tool_choice": {"type": "tool", "name": "publish_board"},
-                "messages": [{"role": "user", "content": BOARD_PROMPT.replace("{task}", TASKS[section]) + text}],
-            },
-            timeout=90,
-        )
-        if not r.ok:
-            raise RuntimeError(f"Anthropic API {r.status_code}: {r.text[:300]}")
-        data = r.json()
-        board = next(b["input"] for b in data["content"] if b["type"] == "tool_use")
+        board, data = call_llm(BOARD_PROMPT.replace("{task}", TASKS[section]) + text, BOARD_TOOL)
         items, seen = [], set()
         for i in board.get("items", []):
             if i.get("url") in allowed and i.get("section") == section and (section == "ai" or i["url"] not in seen):
@@ -280,7 +319,7 @@ def build_board(today):
     _, java = java_articles(day, 8)
     ai_items, takeaway = llm_section("ai", [get_ai_brief()])
     java_items, _ = llm_section("java", java)
-    items = ai_items + java_items
+    items = fix_headlines(ai_items + java_items)
 
     def block(i, first_of_section):
         body = (
