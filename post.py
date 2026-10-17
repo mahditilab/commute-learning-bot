@@ -42,9 +42,8 @@ BOARD_TOOL = {
                         "summary": {"type": "string"},
                         "why": {"type": "string"},
                         "url": {"type": "string"},
-                        "person": {"type": "string"},
                     },
-                    "required": ["section", "headline", "summary", "why", "url", "person"],
+                    "required": ["section", "headline", "summary", "why", "url"],
                 },
             },
             "takeaway": {"type": "string"},
@@ -58,8 +57,7 @@ Rules:
 - Latin letters only for product, company, library and language names (Claude, Adobe, JIT, JavaDoc, Valhalla, Java, @note). Every other word must be Persian: use the common Persian word for general terms (e.g. بازسازی/مهندسی معکوس instead of decompile, برجسته کردن instead of highlight, بدون رابط instead of headless).
 - Abbreviations: write the Persian expansion and put the abbreviation in parentheses the first time, e.g. مالکیت فکری (IP). Never leave an ambiguous abbreviation bare (IP means intellectual property here, not an IP address). Glossary: IP = مالکیت فکری، SaaS = نرم‌افزار به‌صورت سرویس، clean-room = بازسازی بدون استفاده از کد اصلی، vibe-coding = کدنویسی با دستور زبانی به هوش مصنوعی، agent = عامل هوشمند.
 - Write only about the facts and the topic, never about the source itself. Forbidden words and phrases: این بخش، این گفتار، این مقاله، این پادکست، این قسمت، این سخنرانی، نویسنده، به گفته این. State the facts directly, naming the person who said something when it matters.
-- People's names: write them ONLY in Latin letters, full name when known (Chamath Palihapitiya, Brandon Thomas), never transliterated into Persian and never mixed with Persian letters inside one word.
-- person field: only for section "ai" items that are mainly about what one named person said or did: put that person's real full name in Latin letters (first and last name, capitalized) in `person`; otherwise an empty string. Always empty for "java" items. The headline must NOT contain any person's name: the code adds the name in front as "Name: headline", so write a normal complete headline about the news itself. In summaries, names are written in Latin letters as usual.
+- Write people's names ONLY in Latin letters, full name when known (Chamath Palihapitiya, Brandon Thomas). Never transliterate a name into Persian (wrong: چمث پالیهاپیتیا) and never mix Persian and Latin letters inside one word.
 - Never attribute a talk, article or idea to a person unless the text explicitly says that person gave or wrote it. Never invent names.
 - JavaDoc, Javadoc and similar tool names stay in Latin letters (never جاوادوک).
 - Every sentence must be complete, grammatical Persian. If you cannot express an idea clearly in Persian, rephrase it simply or leave it out.
@@ -73,8 +71,6 @@ Call the publish_board tool with the result, and always fill every item complete
 
 CANDIDATES:
 """
-
-NAME = re.compile(r"[A-Z][a-zñéáíóúü'’.-]+( [A-Z][a-zñéáíóúü'’.-]+)+")  # a plausible Latin full name
 
 # phrases that refer to the source itself (or known bad spellings); a section containing them is regenerated
 FORBIDDEN = re.compile(r"این (بخش|گفتار|مقاله|پادکست|قسمت|سخنرانی|تحلیل|متن|صفحه|ارائه)|این (برنامه|گزارش|نوشته)|گزارش می‌گوید|نویسنده|به گفته این|جاوادوک")
@@ -228,6 +224,21 @@ def visible_len(html):
     return len(unescape(re.sub(r"<[^>]+>", "", html)))
 
 
+FIX_TOOL = {
+    "name": "fixed_headlines",
+    "description": "Submit the corrected headlines in the same order.",
+    "input_schema": {
+        "type": "object",
+        "properties": {"headlines": {"type": "array", "items": {"type": "string"}}},
+        "required": ["headlines"],
+    },
+}
+FIX_PROMPT = """Below are news headlines (Persian) with their summaries. In a headline, a person's name must be written in Latin letters. If a headline contains a person's name written in Persian letters (a transliteration), replace that name with the same name in Latin letters, spelled exactly as in the summary. If a headline has no such name, return it unchanged. Change nothing else: same words, same order, same wording.
+Return all headlines in the same order using the fixed_headlines tool.
+
+"""
+
+
 def call_llm(content, tool):
     r = requests.post(
         "https://api.anthropic.com/v1/messages",
@@ -262,6 +273,28 @@ def snap_latin(new, old, summary):
     return re.sub(r"[A-Za-z]{3,}", repl, new)
 
 
+def fix_headlines(items):
+    """Narrow second pass: names written in Persian letters inside headlines become Latin. Best effort."""
+    try:
+        text = "\n\n".join(f"{n}. HEADLINE: {i['headline']}\nSUMMARY: {i['summary']}" for n, i in enumerate(items, 1))
+        out, data = call_llm(FIX_PROMPT + text, FIX_TOOL)
+        fixed = out["headlines"]
+        if len(fixed) != len(items) or not all(isinstance(h, str) and h.strip() for h in fixed):
+            raise ValueError("unexpected headline list")
+        if MODE == "dry-run":
+            u = data["usage"]
+            print(f"LLM headline fix: {u['input_tokens']} in, {u['output_tokens']} out")
+            for old, new in zip(items, fixed):
+                final = snap_latin(new, old["headline"], old["summary"])
+                if old["headline"] != final:
+                    print(f"  headline changed: {old['headline']}  ->  {final}")
+        for i, h in zip(items, fixed):
+            i["headline"] = snap_latin(h, i["headline"], i["summary"])
+    except Exception as e:  # keep the original headlines
+        print(f"headline fix skipped ({type(e).__name__}: {e})")
+    return items
+
+
 def llm_section(section, candidates):
     """Ask for one section of the board; returns (items, takeaway). Retries once if incomplete."""
     text = "\n\n".join(f"TITLE: {c['title']}\nURL: {c['url']}\nTEXT: {c['text'] or c['abstract']}" for c in candidates)
@@ -272,9 +305,6 @@ def llm_section(section, candidates):
         items, seen = [], set()
         for i in board.get("items", []):
             if i.get("url") in allowed and i.get("section") == section and (section == "ai" or i["url"] not in seen):
-                person = snap_latin((i.get("person") or "").strip(), "", text)  # name spelling must come from the source
-                if section == "ai" and NAME.fullmatch(person) and person.split()[0] not in i["headline"]:
-                    i["headline"] = f"{person}: {i['headline']}"
                 items.append(i)
                 seen.add(i["url"])
         if MODE == "dry-run":
@@ -306,7 +336,7 @@ def build_board(today):
     _, java = java_articles(day, 8)
     ai_items, takeaway = llm_section("ai", [get_ai_brief()])
     java_items, _ = llm_section("java", java)
-    items = ai_items + java_items
+    items = fix_headlines(ai_items + java_items)
 
     def block(i, first_of_section):
         body = (
