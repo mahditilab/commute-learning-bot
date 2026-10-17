@@ -2,8 +2,11 @@
 import json
 import os
 import re
+import time
+from collections import Counter
 from datetime import date
 from html import escape, unescape
+from urllib.parse import urljoin
 
 import requests
 
@@ -16,6 +19,12 @@ JAM_FEED = "https://blog.jetbrains.com/idea/tag/java-annotated/feed/"
 JAM_SECTIONS = ("Java News", "Java Tutorials")
 ABSTRACT_MIN = 80
 ABSTRACT_MAX = 380
+CAPTION_MAX = 1024
+PHOTO_MIN_BYTES = 10_000
+PHOTO_MAX_BYTES = 5_000_000
+PHOTO_TYPES = {"image/jpeg", "image/png", "image/webp", "image/gif"}
+GENERIC_IMAGE = re.compile(r"logo|social-image|/og-[\w-]+\.|default|placeholder|favicon|avatar", re.I)
+IMAGES = {}  # page url -> its og:image url
 
 LLM_KEY = os.environ.get("LLM_API_KEY", "")
 LLM_MODEL = "claude-haiku-5-5"
@@ -75,6 +84,27 @@ def meta_description(page):
     return unescape(m.group(1)).strip() if m else ""
 
 
+def meta_image(page, base):
+    m = re.search(r'<meta[^>]+(?:property="og:image"|name="twitter:image")[^>]+content="([^"]+)"', page)
+    return urljoin(base, unescape(m.group(1))) if m else ""
+
+
+def fetch_photo(url):
+    """Image bytes if the URL is a usable photo (right type, 10 KB-5 MB), else None."""
+    try:
+        r = requests.get(url, timeout=20, stream=True, headers={"User-Agent": "commute-learning-bot"})
+        if not r.ok or r.headers.get("content-type", "").split(";")[0].strip() not in PHOTO_TYPES:
+            return None
+        data, deadline = b"", time.monotonic() + 15
+        for chunk in r.iter_content(65536):
+            data += chunk
+            if len(data) > PHOTO_MAX_BYTES or time.monotonic() > deadline:
+                return None
+        return data if len(data) >= PHOTO_MIN_BYTES else None
+    except requests.RequestException:
+        return None
+
+
 def shorten(text, n=ABSTRACT_MAX):
     if len(text) <= n:
         return text
@@ -86,6 +116,7 @@ def get_ai_brief():
         path = re.search(r'href="(/e/\d{4}-\d{2}-\d{2})"', get(AI_BRIEF)).group(1)
         link = AI_BRIEF + path
         page = get(link)
+        IMAGES[link] = meta_image(page, link)
         title = unescape(re.search(r'property="og:title" content="([^"]*)"', page).group(1))
         return title, shorten(meta_description(page)), link
     except (requests.RequestException, AttributeError):
@@ -112,10 +143,12 @@ def java_articles(day, want):
     for i in range(len(pool)):
         url, title = pool[(day + i) % len(pool)]
         try:
-            abstract = shorten(meta_description(get(url)))
+            page = get(url)
         except requests.RequestException:
             continue
+        abstract = shorten(meta_description(page))
         if len(abstract) >= ABSTRACT_MIN:
+            IMAGES[url] = meta_image(page, url)
             found.append((title, abstract, url))
             if len(found) == want:
                 break
@@ -172,36 +205,67 @@ def llm_board(candidates):
     return board
 
 
+def pick_photo(url, counts, used):
+    """Photo bytes + url for an article's own image; skips shared/generic/already-used images."""
+    img = IMAGES.get(url, "")
+    if not img or counts[img] > 1 or img in used or GENERIC_IMAGE.search(img):
+        return None, ""
+    data = fetch_photo(img)
+    if data:
+        used.add(img)
+        return data, img
+    return None, ""
+
+
 def build_board(today):
+    """List of posts: {text, photo bytes or None, image_url}."""
     day = today.toordinal()
     ai = get_ai_brief()
     _, java = java_articles(day, 8)
     board = llm_board([ai, *java])
-    lines = [f"🗞 <b>Dev News Board · {today.strftime('%a, %d %b')}</b>"]
-    for section, label in (("ai", "🤖 <b>AI</b>"), ("java", "☕ <b>Java &amp; Spring</b>")):
-        items = [i for i in board["items"] if i["section"] == section]
-        if items:
-            lines.append("\n" + label)
-        for i in items:
-            lines.append(
-                f"• <b>{escape(i['headline'], quote=False)}</b>\n"
-                f"{escape(i['summary'], quote=False)} "
-                f'<a href="{escape(i["url"])}">Read</a>'
-            )
-    lines.append(f"\n✅ {escape(board['takeaway'], quote=False)}")
-    return "\n".join(lines)
+    counts, used = Counter(IMAGES.values()), set()
+    order = {"ai": 0, "java": 1}
+    emoji = {"ai": "🤖", "java": "☕"}
+    posts, pending = [], []
+
+    def flush():
+        if pending:
+            posts.append({"text": "\n\n".join(pending), "photo": None, "image_url": ""})
+            pending.clear()
+
+    for i in sorted(board["items"], key=lambda i: order[i["section"]]):
+        text = (
+            f"{emoji[i['section']]} <b>{escape(i['headline'], quote=False)}</b>\n"
+            f"{escape(i['summary'], quote=False)} "
+            f'<a href="{escape(i["url"])}">Read</a>'
+        )
+        photo, image_url = pick_photo(i["url"], counts, used)
+        if photo and len(text) <= CAPTION_MAX:
+            flush()
+            posts.append({"text": text, "photo": photo, "image_url": image_url})
+        else:
+            pending.append(text)
+    flush()
+    posts[0]["text"] = f"🗞 <b>Dev News Board · {today.strftime('%a, %d %b')}</b>\n\n" + posts[0]["text"]
+    posts[-1]["text"] += f"\n\n✅ {escape(board['takeaway'], quote=False)}"
+    return posts
 
 
-def send(text):
+def send(post):
+    base = {"chat_id": CHAT_ID, "message_thread_id": TOPIC_ID, "parse_mode": "HTML"}
+    if post["photo"] and len(post["text"]) <= CAPTION_MAX:
+        r = requests.post(
+            f"https://api.telegram.org/bot{TOKEN}/sendPhoto",
+            data={**base, "caption": post["text"]},
+            files={"photo": ("image", post["photo"])},
+            timeout=60,
+        )
+        if r.ok:
+            return
+        print(f"sendPhoto failed ({r.status_code}): {r.text[:200]}; sending text only")
     r = requests.post(
         f"https://api.telegram.org/bot{TOKEN}/sendMessage",
-        data={
-            "chat_id": CHAT_ID,
-            "message_thread_id": TOPIC_ID,
-            "parse_mode": "HTML",
-            "text": text,
-            "link_preview_options": json.dumps({"is_disabled": True}),
-        },
+        data={**base, "text": post["text"], "link_preview_options": json.dumps({"is_disabled": True})},
         timeout=15,
     )
     r.raise_for_status()
@@ -209,12 +273,17 @@ def send(text):
 
 if __name__ == "__main__":
     try:
-        message = build_board(date.today())
+        posts = build_board(date.today())
     except Exception as e:  # any LLM/parse failure: fall back to the plain digest
         print(f"Board failed ({type(e).__name__}: {e}); using plain digest")
-        message = build_message(date.today())
-    if os.environ.get("DRY_RUN"):
-        print(message)
-    else:
-        send(message)
-        print("Posted.")
+        posts = [{"text": build_message(date.today()), "photo": None, "image_url": ""}]
+    for n, post in enumerate(posts):
+        if os.environ.get("DRY_RUN"):
+            photo = f"photo {len(post['photo']) // 1000} KB {post['image_url']}" if post["photo"] else "no photo"
+            print(f"--- message {n + 1}/{len(posts)} [{photo}]\n{post['text']}")
+        else:
+            if n:
+                time.sleep(1)
+            send(post)
+    if not os.environ.get("DRY_RUN"):
+        print(f"Posted {len(posts)} message(s).")
