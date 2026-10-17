@@ -260,43 +260,53 @@ def pick_photo(url, counts, used):
     return None, ""
 
 
+def visible_len(html):
+    """Length Telegram counts for a caption: text after tags are parsed."""
+    return len(unescape(re.sub(r"<[^>]+>", "", html)))
+
+
 def build_board(today):
-    """List of posts: {text, photo bytes or None, image_url}."""
+    """One post: all items in a single message with the first usable article photo as caption image."""
     day = today.toordinal()
     ai = get_ai_brief()
     _, java = java_articles(day, 8)
     board = llm_board([ai, *java])
-    counts, used = Counter(IMAGES.values()), set()
+    counts = Counter(IMAGES.values())
     order = {"ai": 0, "java": 1}
     emoji = {"ai": "🤖", "java": "☕"}
-    posts, pending = [], []
+    items = sorted(board["items"], key=lambda i: order[i["section"]])
 
-    def flush():
-        if pending:
-            posts.append({"text": "\n\n".join(pending), "photo": None, "image_url": ""})
-            pending.clear()
+    photo, image_url = None, ""
+    for i in items:
+        photo, image_url = pick_photo(i["url"], counts, set())
+        if photo:
+            break
 
-    for i in sorted(board["items"], key=lambda i: order[i["section"]]):
-        text = (
+    def render(items):
+        blocks = [
             f"{emoji[i['section']]} <b>{escape(rtl(i['headline']), quote=False)}</b>\n"
             f"{escape(rtl(i['summary']), quote=False)} "
             f'<a href="{escape(i["url"])}">ادامه مطلب</a>'
+            for i in items
+        ]
+        return (
+            f"🗞 <b>اخبار روز توسعه‌دهندگان · {fa_date(today)}</b>\n\n"
+            + "\n\n".join(blocks)
+            + f"\n\n✅ {escape(rtl(board['takeaway']), quote=False)}"
         )
-        photo, image_url = pick_photo(i["url"], counts, used)
-        if photo and len(text) <= CAPTION_MAX:
-            flush()
-            posts.append({"text": text, "photo": photo, "image_url": image_url})
-        else:
-            pending.append(text)
-    flush()
-    posts[0]["text"] = f"🗞 <b>اخبار روز توسعه‌دهندگان · {fa_date(today)}</b>\n\n" + posts[0]["text"]
-    posts[-1]["text"] += f"\n\n✅ {escape(rtl(board['takeaway']), quote=False)}"
-    return posts
+
+    text = render(items)
+    while photo and visible_len(text) > CAPTION_MAX and len(items) > 1:
+        items = items[:-1]  # busy day: drop the last item so the caption fits
+        text = render(items)
+    if photo and visible_len(text) > CAPTION_MAX:
+        photo, image_url = None, ""
+    return [{"text": text, "photo": photo, "image_url": image_url}]
 
 
 def send(post):
     base = {**TARGETS[MODE], "parse_mode": "HTML"}
-    if post["photo"] and len(post["text"]) <= CAPTION_MAX:
+    if post["photo"] and visible_len(post["text"]) <= CAPTION_MAX:
         r = requests.post(
             f"https://api.telegram.org/bot{TOKEN}/sendPhoto",
             data={**base, "caption": post["text"]},
