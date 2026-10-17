@@ -81,6 +81,11 @@ FORBIDDEN = re.compile(
     r"این (بخش|گفتار|مقاله|پادکست|قسمت|سخنرانی|تحلیل|متن|صفحه|ارائه|برنامه|گزارش|نوشته)|گزارش می‌گوید|نویسنده|به گفته این|منبع(?![\u200c ]?باز)"  # "منبع" = the source, but keep "منبع‌باز" (open source)
 )
 
+# a flagged phrase used as an adverbial ("در این گفتار", "به گفته منبع،") is cut out and the sentence is kept
+SOURCE_PHRASE = re.compile(
+    r"(?:به گفته|بر اساس|طبق|در|از|توسط)\s+(?:این (?:بخش|گفتار|مقاله|پادکست|قسمت|سخنرانی|تحلیل|متن|صفحه|ارائه|برنامه|گزارش|نوشته)|منبع(?![\u200c ]?باز))[،,]?\s*"
+)
+
 TAKEAWAYS = [
     "Pick one AI tool from today's brief and try it on a real task.",
     "Bookmark one Java article from this week for the weekend.",
@@ -273,8 +278,8 @@ def restore_names(text, names):
 
 
 def drop_flagged(text):
-    """Remove sentences that talk about the source; fix known bad spellings."""
-    text = text.replace("جاوادوک", "JavaDoc")
+    """Cut source phrases out of sentences; delete sentences that are still about the source; fix bad spellings."""
+    text = re.sub(r"\s{2,}", " ", SOURCE_PHRASE.sub("", text.replace("جاوادوک", "JavaDoc")))
     sentences = re.split(r"(?<=[.!؟?])\s+", text.strip())
     return " ".join(s for s in sentences if not FORBIDDEN.search(s)).strip()
 
