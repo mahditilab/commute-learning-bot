@@ -54,6 +54,7 @@ About 15k input and 4k output tokens per day on Haiku (AI call ~3k in/1.3k out, 
 - The user's `~/.claude/hooks/guard-destructive.sh` sometimes wrongly blocks Bash commands as "force push" (seen when `git push -q` was chained with other commands, and with the `-f` flag of `gh workflow run`). Never bypass it: run edit, `git commit && git push -q`, and `gh workflow run ... --raw-field` as separate commands.
 - Model output is not deterministic; Haiku still occasionally writes a garbled phrase or a wrong attribution. Review dry-run output before `test`/`live`, and spot-check facts against the source pages.
 - This repo was created from a Claude Code "scratch workspace" inside the user's home-directory git repo (nested `git init`). The GitHub repo is the source of truth; clone it to continue.
+- Tried replacing the headline-fix call with a `person` schema field (code prefixes "Name: headline"): Haiku still wrote the transliterated name inside the headline, so names appeared twice ("Chamath Palihapitiya: چاماث پالیهاپیتیا ..."), and it filled `person` with non-people ("Java Next", "nipafx"). Reverted. Merging the AI and Java calls was also rejected (the single call dropped the Java items; it saves only ~1k tokens).
 - Image support was built and then removed (Telegram caption limit is 1024 chars with a photo vs 4096 for text only; the user chose text-only).
 
 ## How the user likes to work
