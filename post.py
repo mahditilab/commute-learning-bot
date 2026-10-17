@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import difflib
 import json
 import os
 import re
@@ -257,6 +258,21 @@ def call_llm(content, tool):
     return next(b["input"] for b in data["content"] if b["type"] == "tool_use"), data
 
 
+def snap_latin(new, old, summary):
+    """Latin words the fix pass introduced must exist in the summary; otherwise snap to the closest one that does."""
+    known = set(re.findall(r"[A-Za-z]{3,}", summary))
+    old_words = set(re.findall(r"[A-Za-z]{3,}", old))
+
+    def repl(m):
+        w = m.group(0)
+        if w in old_words or w in known:
+            return w
+        close = difflib.get_close_matches(w, known, n=1, cutoff=0.6)
+        return close[0] if close else w
+
+    return re.sub(r"[A-Za-z]{3,}", repl, new)
+
+
 def fix_headlines(items):
     """Narrow second pass: names written in Persian letters inside headlines become Latin. Best effort."""
     try:
@@ -269,10 +285,11 @@ def fix_headlines(items):
             u = data["usage"]
             print(f"LLM headline fix: {u['input_tokens']} in, {u['output_tokens']} out")
             for old, new in zip(items, fixed):
-                if old["headline"] != new:
-                    print(f"  headline changed: {old['headline']}  ->  {new}")
+                final = snap_latin(new, old["headline"], old["summary"])
+                if old["headline"] != final:
+                    print(f"  headline changed: {old['headline']}  ->  {final}")
         for i, h in zip(items, fixed):
-            i["headline"] = h
+            i["headline"] = snap_latin(h, i["headline"], i["summary"])
     except Exception as e:  # keep the original headlines
         print(f"headline fix skipped ({type(e).__name__}: {e})")
     return items
