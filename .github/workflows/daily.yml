@@ -5,10 +5,11 @@ on:
     - cron: '30 4 * * *'     # daily 08:00 Iran time (UTC+3:30, no DST)
   workflow_dispatch:         # manual trigger for testing
     inputs:
-      dry_run:
-        description: Print the message instead of posting it
-        type: boolean
-        default: false
+      mode:
+        description: dry-run = print only, test = post to the test channel, live = post to the group
+        type: choice
+        options: [dry-run, test, live]
+        default: dry-run
 
 jobs:
   post:
@@ -26,4 +27,4 @@ jobs:
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
-          DRY_RUN: ${{ inputs.dry_run && '1' || '' }}
+          MODE: ${{ inputs.mode || 'live' }}

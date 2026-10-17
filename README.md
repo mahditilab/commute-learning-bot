@@ -18,17 +18,17 @@ The token is only ever read from the environment, never hardcoded.
 
 ## Test
 
-Actions tab > "Daily Telegram Post" > Run workflow (`workflow_dispatch`). Tick **dry_run** to print the message in the log instead of posting. Or:
+Actions tab > "Daily Telegram Post" > Run workflow (`workflow_dispatch`). Pick a **mode**: `dry-run` (print in the log only, default), `test` (posts to the channel [@daily_persian_tech_news](https://t.me/daily_persian_tech_news)) or `live` (the group). The daily schedule always runs `live`. Or:
 
 ```bash
-gh workflow run daily.yml --raw-field dry_run=true && gh run watch
+gh workflow run daily.yml --raw-field mode=test && gh run watch
 ```
 
 Local run:
 
 ```bash
 pip install requests
-DRY_RUN=1 python post.py   # print only; drop DRY_RUN and set TELEGRAM_BOT_TOKEN to post
+python post.py   # dry-run by default; MODE=test or MODE=live plus TELEGRAM_BOT_TOKEN to post
 ```
 
 ## Schedule
@@ -42,7 +42,7 @@ Cron `30 4 * * *` (daily 04:30 UTC = 08:00 Iran time). Edit `.github/workflows/d
 
 ## Customise
 
-Target group and topic: `CHAT_ID` and `TOPIC_ID` at the top of `post.py`.
+Targets for `live` and `test`: `TARGETS` at the top of `post.py`.
 
 
 Edit `TAKEAWAYS` in `post.py`; they rotate by day.

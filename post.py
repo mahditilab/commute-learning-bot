@@ -11,8 +11,12 @@ from urllib.parse import urljoin
 import requests
 
 TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")
-CHAT_ID = "@Java_talks_ir"
-TOPIC_ID = 18988
+# MODE: dry-run (print only, default) | test (channel) | live (group topic)
+MODE = os.environ.get("MODE", "dry-run")
+TARGETS = {
+    "live": {"chat_id": "@Java_Talks_IR", "message_thread_id": 18988},
+    "test": {"chat_id": "@daily_persian_tech_news"},
+}
 
 AI_BRIEF = "https://aidailybrief.ai"
 JAM_FEED = "https://blog.jetbrains.com/idea/tag/java-annotated/feed/"
@@ -252,7 +256,7 @@ def build_board(today):
 
 
 def send(post):
-    base = {"chat_id": CHAT_ID, "message_thread_id": TOPIC_ID, "parse_mode": "HTML"}
+    base = {**TARGETS[MODE], "parse_mode": "HTML"}
     if post["photo"] and len(post["text"]) <= CAPTION_MAX:
         r = requests.post(
             f"https://api.telegram.org/bot{TOKEN}/sendPhoto",
@@ -278,12 +282,12 @@ if __name__ == "__main__":
         print(f"Board failed ({type(e).__name__}: {e}); using plain digest")
         posts = [{"text": build_message(date.today()), "photo": None, "image_url": ""}]
     for n, post in enumerate(posts):
-        if os.environ.get("DRY_RUN"):
+        if MODE == "dry-run":
             photo = f"photo {len(post['photo']) // 1000} KB {post['image_url']}" if post["photo"] else "no photo"
             print(f"--- message {n + 1}/{len(posts)} [{photo}]\n{post['text']}")
         else:
             if n:
                 time.sleep(1)
             send(post)
-    if not os.environ.get("DRY_RUN"):
-        print(f"Posted {len(posts)} message(s).")
+    if MODE != "dry-run":
+        print(f"Posted {len(posts)} message(s) [{MODE}].")
