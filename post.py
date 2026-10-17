@@ -57,7 +57,7 @@ Rules:
 - Write everything in Persian: short sentences, everyday words, not a literal translation. Use one consistent polite, formal-neutral register everywhere (written style: "می‌کند", "شما"). No colloquial forms like "داره" and no informal "ـت / کن" endings.
 - Latin letters only for product, company, library and language names (Claude, Adobe, JIT, JavaDoc, Valhalla, Java, @note). Every other word must be Persian: use the common Persian word for general terms (e.g. بازسازی/مهندسی معکوس instead of decompile, برجسته کردن instead of highlight, بدون رابط instead of headless).
 - Abbreviations: write the Persian expansion and put the abbreviation in parentheses the first time, e.g. مالکیت فکری (IP). Never leave an ambiguous abbreviation bare (IP means intellectual property here, not an IP address). Glossary: IP = مالکیت فکری، SaaS = نرم‌افزار به‌صورت سرویس، clean-room = بازسازی بدون استفاده از کد اصلی، vibe-coding = کدنویسی با دستور زبانی به هوش مصنوعی، agent = عامل هوشمند.
-- Never write about the source itself. Forbidden words and phrases: این بخش، این گفتار، این مقاله، این پادکست، این قسمت، این سخنرانی، این تحلیل، این برنامه، این گزارش، این نوشته، نویسنده، به گفته این. State the facts directly, naming the person who said something when it matters.
+- Never write about the source itself. Forbidden words and phrases: این بخش، این گفتار، این مقاله، این پادکست، این قسمت، این سخنرانی، این تحلیل، این برنامه، این گزارش، این نوشته، نویسنده، منبع (as in "the source says"), به گفته این. State the facts directly, naming the person who said something when it matters.
 - Write people's names ONLY in Latin letters, full name when known (Chamath Palihapitiya, Brandon Thomas), in headlines too. Never transliterate a name into Persian (wrong: چمث پالیهاپیتیا) and never mix Persian and Latin letters inside one word.
 - Never attribute a talk, article or idea to a person unless the text explicitly says that person gave or wrote it. Never invent names.
 - JavaDoc, Javadoc and similar tool names stay in Latin letters (never جاوادوک).
@@ -78,7 +78,7 @@ DEFAULT_TAKEAWAY = "امروز یکی از موضوع‌های بالا را د�
 
 # sentences that refer to the source itself are deleted from the output
 FORBIDDEN = re.compile(
-    r"این (بخش|گفتار|مقاله|پادکست|قسمت|سخنرانی|تحلیل|متن|صفحه|ارائه|برنامه|گزارش|نوشته)|گزارش می‌گوید|نویسنده|به گفته این"
+    r"این (بخش|گفتار|مقاله|پادکست|قسمت|سخنرانی|تحلیل|متن|صفحه|ارائه|برنامه|گزارش|نوشته)|گزارش می‌گوید|نویسنده|به گفته این|منبع(?![\u200c ]?باز)"  # "منبع" = the source, but keep "منبع‌باز" (open source)
 )
 
 TAKEAWAYS = [
