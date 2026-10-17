@@ -240,8 +240,9 @@ def llm_board(candidates):
         sections = Counter(i["section"] for i in items)
         if MODE == "dry-run":
             u = data["usage"]
+            raw = [(i.get("section"), i.get("url")) for i in board.get("items", [])]
             print(f"LLM attempt {attempt}: {u['input_tokens']} input, {u['output_tokens']} output tokens, "
-                  f"stop={data.get('stop_reason')}, items={dict(sections)}, takeaway={'takeaway' in board}")
+                  f"stop={data.get('stop_reason')}, kept={dict(sections)}, takeaway={'takeaway' in board}\n  raw items: {raw}")
         if board.get("takeaway") and sections["ai"] >= 1 and sections["java"] >= 2:
             board["items"] = items
             return board
