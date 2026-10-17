@@ -36,6 +36,7 @@ gh run view $ID --repo mahditilab/commute-learning-bot --log | sed -n '/MODE: dr
 1. `get_ai_brief()`: homepage -> newest `/e/YYYY-MM-DD` link -> episode page (og:title, meta description, ~3.5k chars of body text). aidailybrief.ai has NO RSS feed.
 2. `java_articles(day, 8)`: JetBrains feed `.../idea/tag/java-annotated/feed/` -> sections "Java News" and "Java Tutorials" -> single-link `<li>` items -> fetch each article; keep those with a meta description of 80+ chars; start offset rotates by `date.toordinal()` so days differ.
 3. `llm_section()` is called TWICE: once for `ai` (items + takeaway), once for `java` (items). Forced tool call (`publish_board`) so output is structured, no JSON parsing. Each call is validated (enough items, takeaway present, items use a URL from the candidate list, no forbidden phrases, one Java item per URL) and retried once. Splitting into two calls was needed because one big call kept returning only the AI items and no takeaway.
+   Then `fix_headlines()` makes a third, tiny call: Haiku keeps transliterating person names into Persian letters in headlines (e.g. چمث پالیهاپیتیا) even when told not to, so this pass restores them to Latin, and `snap_latin()` forces any Latin word it introduces to match a word in the item's summary (it once wrote "Tamas" for "Thomas"). Prompt-only rules failed 3/3 runs; do not remove this pass.
 4. `build_board()` renders HTML (Telegram `parse_mode=HTML`), drops trailing items if over 4096 visible chars, `send()` posts with link previews disabled.
 5. If anything in the LLM path raises, `main` falls back to `build_message()`: a plain English digest (title + meta description + link). Seeing "Board failed" in the log means this happened.
 
@@ -46,7 +47,7 @@ gh run view $ID --repo mahditilab/commute-learning-bot --log | sed -n '/MODE: dr
 - Jalali date is computed in `jalali()`/`fa_date()` (stdlib only; 2026-10-17 = Saturday 25 Mehr 1405).
 
 ## Token use / cost (observed)
-About 13k input and 3.7k output tokens per day on Haiku (AI call ~3k in/1.3k out, Java call ~6.8k in/1.3k out, plus retries). Dry runs print usage.
+About 15k input and 4k output tokens per day on Haiku (AI call ~3k in/1.3k out, Java call ~6.8k in/1.3k out, headline fix ~2.2k in/0.3k out, plus retries). Dry runs print usage.
 
 ## Gotchas
 - The JetBrains blog sits behind an AWS WAF bot challenge (HTTP 202, empty body). It blocked the user's laptop after many requests but not GitHub runners. If the runner is ever blocked, Java falls back to English digest.
