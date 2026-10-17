@@ -288,9 +288,13 @@ def clean_items(items, allowed, names, seen_urls=None):
     out = []
     for i in items:
         if i.get("url") not in allowed or (seen_urls is not None and i["url"] in seen_urls):
+            if MODE == "dry-run":
+                print(f"  dropped item (url not allowed or duplicate): {i.get('url')!r}")
             continue
         fields = {k: drop_flagged(restore_names(str(i.get(k, "")), names)) for k in ("headline", "summary", "why")}
         if not fields["headline"] or not fields["summary"]:
+            if MODE == "dry-run":
+                print(f"  dropped item (empty after cleaning): {i}")
             continue  # nothing usable left after removing flagged sentences
         if seen_urls is not None:
             seen_urls.add(i["url"])
