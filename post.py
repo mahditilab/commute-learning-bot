@@ -72,11 +72,11 @@ CANDIDATES:
 """
 
 # phrases that refer to the source itself (or known bad spellings); a section containing them is regenerated
-FORBIDDEN = re.compile(r"این (بخش|گفتار|مقاله|پادکست|قسمت|سخنرانی|تحلیل|متن|صفحه|ارائه)|نویسنده|به گفته این|جاوادوک")
+FORBIDDEN = re.compile(r"این (بخش|گفتار|مقاله|پادکست|قسمت|سخنرانی|تحلیل|متن|صفحه|ارائه)|این (برنامه|گزارش|نوشته)|گزارش می‌گوید|نویسنده|به گفته این|جاوادوک")
 
 TASKS = {
     "ai": 'Return 2 or 3 items, all with section "ai". The AI episode covers several stories: make one item per clearly distinct story, all using the episode url. Also write the takeaway: 1-2 short sentences with ONE concrete thing to try today, based on your first item. All items and the takeaway together must stay under 1500 Persian characters.',
-    "java": 'Return 3 or 4 items, all with section "java": pick the most useful articles. Do not write a takeaway. All items together must stay under 1700 Persian characters.',
+    "java": 'Return 3 or 4 items, all with section "java", each about a DIFFERENT article (one item per article, never two items with the same url): pick the most useful articles. Do not write a takeaway. All items together must stay under 1700 Persian characters.',
 }
 
 TAKEAWAYS = [
@@ -245,7 +245,11 @@ def llm_section(section, candidates):
             raise RuntimeError(f"Anthropic API {r.status_code}: {r.text[:300]}")
         data = r.json()
         board = next(b["input"] for b in data["content"] if b["type"] == "tool_use")
-        items = [i for i in board.get("items", []) if i.get("url") in allowed and i.get("section") == section]
+        items, seen = [], set()
+        for i in board.get("items", []):
+            if i.get("url") in allowed and i.get("section") == section and (section == "ai" or i["url"] not in seen):
+                items.append(i)
+                seen.add(i["url"])
         if MODE == "dry-run":
             u = data["usage"]
             print(f"LLM {section} attempt {attempt}: {u['input_tokens']} in, {u['output_tokens']} out, "
@@ -266,27 +270,33 @@ def llm_section(section, candidates):
     raise ValueError(f"LLM returned an incomplete {section} section twice")
 
 
+SEPARATOR = "\n\n" + "─" * 12 + "\n\n"
+SECTION_HEADERS = {"ai": "🤖 <b>هوش مصنوعی</b>", "java": "☕ <b>جاوا و Spring</b>"}
+
+
 def build_board(today):
     day = today.toordinal()
     _, java = java_articles(day, 8)
     ai_items, takeaway = llm_section("ai", [get_ai_brief()])
     java_items, _ = llm_section("java", java)
-    board = {"takeaway": takeaway}
-    emoji = {"ai": "🤖", "java": "☕"}
     items = ai_items + java_items
 
-    def render(items):
-        blocks = [
-            f"{emoji[i['section']]} <b>{escape(rtl(i['headline']), quote=False)}</b>\n"
+    def block(i, first_of_section):
+        body = (
+            f"🔹 <b>{escape(rtl(i['headline']), quote=False)}</b>\n"
             f"{escape(rtl(i['summary']), quote=False)}\n"
-            f"💡 {escape(rtl(i['why']), quote=False)} "
-            f'<a href="{escape(i["url"])}">ادامه مطلب</a>'
-            for i in items
-        ]
+            f"<blockquote>💡 {escape(rtl(i['why']), quote=False)}</blockquote>\n"
+            f'🔗 <a href="{escape(i["url"])}">ادامه مطلب</a>'
+        )
+        return f"{SECTION_HEADERS[i['section']]}\n\n{body}" if first_of_section else body
+
+    def render(items):
+        blocks = [block(i, n == 0 or i["section"] != items[n - 1]["section"]) for n, i in enumerate(items)]
         return (
             f"🗞 <b>اخبار روز توسعه‌دهندگان · {fa_date(today)}</b>\n\n"
-            + "\n\n".join(blocks)
-            + f"\n\n✅ {escape(rtl(board['takeaway']), quote=False)}"
+            + SEPARATOR.join(blocks)
+            + SEPARATOR
+            + f"✅ <b>کار امروز:</b> {escape(rtl(takeaway), quote=False)}"
         )
 
     text = render(items)
@@ -316,8 +326,7 @@ if __name__ == "__main__":
     except Exception as e:  # any LLM/parse failure: fall back to the plain digest
         print(f"Board failed ({type(e).__name__}: {e}); using plain digest")
         text = build_message(date.today())
-    if MODE == "dry-run":
-        print(f"[{visible_len(text)} chars]\n{text}")
-    else:
+    print(f"[{visible_len(text)} chars]\n{text}")
+    if MODE != "dry-run":
         send(text)
-        print(f"Posted [{MODE}], {visible_len(text)} chars.")
+        print(f"Posted [{MODE}].")

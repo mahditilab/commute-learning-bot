@@ -1,0 +1,66 @@
+# commute-learning-bot: project notes for future sessions
+
+Repo: https://github.com/mahditilab/commute-learning-bot (private, owner `mahditilab`, default branch `main`, solo repo: commits go straight to `main`).
+
+## What it does
+A GitHub Actions cron job posts ONE Persian-language news message per day to Telegram. Readers are Iranian developers who read it on their commute and will NOT open the links, so the text itself must teach something.
+
+- Sources: newest episode of https://aidailybrief.ai (AI) and the latest "Java Annotated Monthly" issue on the JetBrains blog (Java/Spring; the issue only lists titles+links, so each linked article is fetched).
+- Output: 2-3 AI items + 3-4 Java items. Each item = bold headline, 2-3 sentence factual summary, a "why it matters" quote line, a link ("ادامه مطلب"). Dividers between articles, section headers, labeled takeaway at the end. Header has the Jalali (Persian) date.
+- Language: Persian only, written by Claude (model `claude-haiku-5-5`, the cheapest; the user explicitly chose to keep Haiku, twice, over Sonnet).
+- Schedule: `30 4 * * *` UTC = 08:00 Iran time (UTC+3:30, no DST), every day. GitHub cron can start 10-20 min late.
+
+## Files
+- `post.py`: everything (fetch, LLM, format, send). Only dependency: `requests`.
+- `.github/workflows/daily.yml`: cron + `workflow_dispatch` with input `mode`.
+- `README.md`: setup for humans. This file: context for Claude.
+
+## Modes (`MODE` env var, workflow input `mode`)
+| mode | effect |
+|---|---|
+| `dry-run` | prints the message and LLM token usage in the Actions log, sends nothing (default for manual runs and local runs) |
+| `test` | posts to the channel `@daily_persian_tech_news` |
+| `live` | posts to group `@Java_Talks_IR`, topic (message_thread_id) `18988`. The cron always runs `live`. |
+
+Secrets (repo secrets, never print them): `TELEGRAM_BOT_TOKEN` (the bot is admin in the channel and a member of the group) and `LLM_API_KEY` (Anthropic API key; the account needed credits added once).
+
+Commands (use `--raw-field`, not `-f`, see Gotchas):
+```bash
+gh workflow run daily.yml --repo mahditilab/commute-learning-bot --raw-field mode=dry-run
+ID=$(gh run list --repo mahditilab/commute-learning-bot --limit 1 --json databaseId -q '.[0].databaseId')
+gh run watch $ID --repo mahditilab/commute-learning-bot
+gh run view $ID --repo mahditilab/commute-learning-bot --log | sed -n '/MODE: dry-run/,/Post job cleanup/p'
+```
+
+## How the pipeline works (post.py)
+1. `get_ai_brief()`: homepage -> newest `/e/YYYY-MM-DD` link -> episode page (og:title, meta description, ~3.5k chars of body text). aidailybrief.ai has NO RSS feed.
+2. `java_articles(day, 8)`: JetBrains feed `.../idea/tag/java-annotated/feed/` -> sections "Java News" and "Java Tutorials" -> single-link `<li>` items -> fetch each article; keep those with a meta description of 80+ chars; start offset rotates by `date.toordinal()` so days differ.
+3. `llm_section()` is called TWICE: once for `ai` (items + takeaway), once for `java` (items). Forced tool call (`publish_board`) so output is structured, no JSON parsing. Each call is validated (enough items, takeaway present, items use a URL from the candidate list, no forbidden phrases, one Java item per URL) and retried once. Splitting into two calls was needed because one big call kept returning only the AI items and no takeaway.
+4. `build_board()` renders HTML (Telegram `parse_mode=HTML`), drops trailing items if over 4096 visible chars, `send()` posts with link previews disabled.
+5. If anything in the LLM path raises, `main` falls back to `build_message()`: a plain English digest (title + meta description + link). Seeing "Board failed" in the log means this happened.
+
+## Persian / RTL rules (hard-won, keep them)
+- Telegram picks text direction from the first strong character, so EVERY headline/summary/why/takeaway must start with a Persian word. `rtl()` prefixes U+200F as a safety net when the model slips.
+- One polite formal register (no colloquial "داره", no "کن" endings). Latin letters only for product/company/library/language names and people's names (Chamath Palihapitiya, never a Persian transliteration). Abbreviations get spelled out in Persian first, e.g. "مالکیت فکری (IP)" (a bare "IP" reads as IP address to developers). Small glossary lives in `BOARD_PROMPT`.
+- `FORBIDDEN` regex rejects text that talks about the source ("این گفتار", "نویسنده", ...) and the spelling "جاوادوک"; the section is regenerated once, and if still flagged it is accepted anyway rather than falling back to English.
+- Jalali date is computed in `jalali()`/`fa_date()` (stdlib only; 2026-10-17 = Saturday 25 Mehr 1405).
+
+## Token use / cost (observed)
+About 13k input and 3.7k output tokens per day on Haiku (AI call ~3k in/1.3k out, Java call ~6.8k in/1.3k out, plus retries). Dry runs print usage.
+
+## Gotchas
+- The JetBrains blog sits behind an AWS WAF bot challenge (HTTP 202, empty body). It blocked the user's laptop after many requests but not GitHub runners. If the runner is ever blocked, Java falls back to English digest.
+- The user's `~/.claude/hooks/guard-destructive.sh` sometimes wrongly blocks Bash commands as "force push" (seen when `git push -q` was chained with other commands, and with the `-f` flag of `gh workflow run`). Never bypass it: run edit, `git commit && git push -q`, and `gh workflow run ... --raw-field` as separate commands.
+- Model output is not deterministic; Haiku still occasionally writes a garbled phrase or a wrong attribution. Review dry-run output before `test`/`live`, and spot-check facts against the source pages.
+- This repo was created from a Claude Code "scratch workspace" inside the user's home-directory git repo (nested `git init`). The GitHub repo is the source of truth; clone it to continue.
+- Image support was built and then removed (Telegram caption limit is 1024 chars with a photo vs 4096 for text only; the user chose text-only).
+
+## How the user likes to work
+- Always show a dry-run first, show the actual output in chat, and wait for approval before `test` or `live`. Only post when explicitly told ("run test", "post now").
+- Keep the cheapest model (Haiku); iterate on the prompt and code checks instead of upgrading the model.
+- Short answers; show real output rather than describing it.
+
+## Ideas not done
+- Weekend runs repeat the latest AI Daily Brief episode (it publishes on weekdays); could skip the AI section on weekends.
+- Optional Sonnet for the Java section only if Haiku quality is not good enough.
+- GitHub disables scheduled workflows after 60 days of repo inactivity; any push resets it.
