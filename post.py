@@ -337,7 +337,7 @@ def build_board(today):
     raw = " ".join(
         str(i.get(k, "")) for part in ("ai_items", "java_items") for i in board.get(part, []) for k in ("headline", "summary", "why")
     )
-    names = sorted(set(NAME.findall(raw)))  # names the model did write in Latin letters
+    names = sorted(n for n in set(NAME.findall(raw)) if n in text)  # Latin names the model wrote that really occur in the sources
     ai_items = clean_items(board.get("ai_items", []), allowed, names)
     java_items = clean_items(board.get("java_items", []), allowed, names, seen_urls=set())
     takeaway = drop_flagged(restore_names(str(board.get("takeaway", "")), names)) or DEFAULT_TAKEAWAY
