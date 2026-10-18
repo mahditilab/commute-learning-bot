@@ -37,6 +37,24 @@ FEEDS = [  # (section, source, url)
     ("ai", "Simon Willison", "https://simonwillison.net/atom/everything/"),
     ("ai", "Martin Fowler", "https://martinfowler.com/feed.atom"),
 ]
+# General-interest feeds: only posts about development or AI pass (title + first 500 chars of the summary).
+TOPIC_FILTERED = {"Simon Willison", "Martin Fowler"}
+TOPIC_TERMS = [  # whole words, case-insensitive, optional plural
+    "artificial intelligence", "language model", "Claude", "Gemini", "Copilot", "Cursor", "Junie", "prompt", "embedding",
+    "fine-tuning", "inference", "agent", "agentic", "coding agent", "vibe coding", "AI-assisted", "spec-driven",
+    "specification", "context window", "tool use", "harness", "code review",
+    "Java", "Kotlin", "Scala", "Python", "Rust", "TypeScript", "JavaScript", "GraalVM", "WebAssembly",
+    "Spring", "Spring Boot", "Spring AI", "Quarkus", "Micronaut", "Jakarta", "Hibernate", "LangChain4j", "React",
+    "architecture", "microservice", "monolith", "GraphQL", "event-driven", "domain-driven", "refactoring", "design pattern",
+    "testing", "unit test", "integration test", "code quality", "static analysis", "benchmark",
+    "Docker", "Kubernetes", "deployment", "observability", "OpenTelemetry", "cloud", "serverless", "Terraform",
+    "database", "Postgres", "vector database", "cache", "Kafka", "streaming",
+    "security", "vulnerability", "supply chain", "authentication", "OAuth",
+    "performance", "profiling", "garbage collection", "memory", "IntelliJ", "Maven", "Gradle", "Git", "release", "open source",
+]
+TOPIC_ACRONYMS = ["AI", "LLM", "GPT", "RAG", "MCP", "API", "REST", "JVM", "JDK", "JPA", "JIT", "TDD", "SQL", "CVE", "IDE", "CI/CD"]  # case-sensitive
+TOPIC = re.compile(r"(?<!\w)(?:" + "|".join(re.escape(t) for t in TOPIC_TERMS) + r")(?:s|es)?(?!\w)", re.I)
+TOPIC_UPPER = re.compile(r"(?<!\w)(?:" + "|".join(re.escape(t) for t in TOPIC_ACRONYMS) + r")(?!\w)")
 MAX_CANDIDATES = {"ai": 5, "java": 8}  # per section, the AI episode counts toward the AI limit
 PER_FEED_MAX = 2  # so one busy feed cannot crowd out the others
 ABSTRACT_MIN = 80
@@ -221,6 +239,11 @@ def feed_items(url):
     return out
 
 
+def on_topic(title, summary):
+    text = f"{title} {summary[:500]}"
+    return bool(TOPIC.search(text) or TOPIC_UPPER.search(text))
+
+
 def fresh_candidates(now):
     """Fresh candidates for both sections: the AI Daily Brief episode, then FEEDS items (newest first per section)."""
     candidates = []
@@ -235,7 +258,11 @@ def fresh_candidates(now):
             print(f"{source}: feed failed ({type(e).__name__})")
             continue
         fresh = sorted((i for i in items if is_fresh(i[2], now)), key=lambda i: i[2], reverse=True)
-        print(f"{source}: {len(fresh)} fresh of {len(items)} items")
+        note = ""
+        if source in TOPIC_FILTERED:
+            fresh = [i for i in fresh if on_topic(i[0], i[3])]
+            note = f", {len(fresh)} on topic"
+        print(f"{source}: {len([i for i in items if is_fresh(i[2], now)])} fresh of {len(items)} items{note}")
         for title, link, when, summary in fresh[:PER_FEED_MAX]:
             if link not in seen:
                 seen.add(link)

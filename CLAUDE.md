@@ -71,6 +71,9 @@ One call: roughly 10k input and 2.5-3.5k output tokens per day on Haiku (the ear
 - Keep the cheapest model (Haiku); iterate on the prompt and code checks instead of upgrading the model.
 - Short answers; show real output rather than describing it.
 
+## Topic filter (general-interest feeds only)
+`TOPIC_FILTERED = {Simon Willison, Martin Fowler}`: a post passes only if its title or the first 500 chars of its summary contain a term from `TOPIC_TERMS` (whole word, case-insensitive, optional plural; AI/LLM/agents/Claude/MCP, Java/Spring/Rust/JavaScript..., architecture, testing, DevOps/cloud, data, security, performance/tooling) or an acronym from `TOPIC_ACRONYMS` (case-sensitive: AI, LLM, API, JIT, SQL, ...). "Go" and "CI" were deliberately left out (match ordinary words). The list is broad on purpose (the user asked for all development topics), so some off-topic posts can still pass, e.g. a JavaScript trick. Java feeds and AI Daily Brief are not filtered.
+
 ## Feed notes
 Verified 2026-10-18 (all respond; Inside Java/Spring/Foojay/Quarkus/nipafx give date-only stamps, the rest give times). Not used: nipafx.dev/feed.xml (good Java deep dives, ~1 post/week), javacodegeeks.com/feed, reddit.com/r/java/.rss (noisy), Helidon and JetBrains AI blogs. 404 at the URLs tried: micronaut.io/feed/, anthropic.com/engineering/rss.xml. Release feeds (LangChain4j, Spring AI) rarely have anything in a 24h window.
 
