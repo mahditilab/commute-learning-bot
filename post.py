@@ -240,10 +240,15 @@ def feed_items(url):
 
 
 def topic_match(title, summary):
-    """The development/AI term that makes a post on-topic ('' if none)."""
-    text = f"{title} {summary[:500]}"
-    m = TOPIC.search(text) or TOPIC_UPPER.search(text)
-    return m.group(0) if m else ""
+    """Why a post counts as on-topic ('' if it does not): a term in the title, or 2+ different terms in title + summary."""
+    def terms(text):
+        return {m.group(0).lower() for m in TOPIC.finditer(text)} | set(TOPIC_UPPER.findall(text))
+
+    in_title = terms(title)
+    if in_title:
+        return "title: " + ", ".join(sorted(in_title))
+    both = terms(f"{title} {summary[:500]}")
+    return "2+ terms: " + ", ".join(sorted(both)) if len(both) >= 2 else ""
 
 
 def fresh_candidates(now):
@@ -378,6 +383,20 @@ def restore_names(text, names):
     return re.sub(r"\b([A-Za-z]+) \1\b", r"\1", " ".join(words))
 
 
+EN_MONTHS = dict(zip(
+    "January February March April May June July August September October November December".split(),
+    "ژانویه فوریه مارس آوریل مه ژوئن ژوئیه اوت سپتامبر اکتبر نوامبر دسامبر".split(),
+))
+MONTH = re.compile(r"(?<=[\d۰-۹] )(" + "|".join(EN_MONTHS) + r")\b|\b(" + "|".join(EN_MONTHS) + r")(?= [\d۰-۹])", re.I)
+
+
+def fix_script(text):
+    """A stray Persian letter glued in front of a Latin word is removed ('اaugust' -> 'august'); an English month
+    name next to a number becomes the Persian month name."""
+    text = re.sub(r"(?<![\u0622-\u06CC\w])[\u0622-\u06CC]{1,2}(?=[A-Za-z])", "", text)
+    return MONTH.sub(lambda m: EN_MONTHS[(m.group(1) or m.group(2)).capitalize()], text)
+
+
 def drop_flagged(text):
     """Cut source phrases out of sentences; delete sentences that are still about the source; fix bad spellings."""
     text = re.sub(r"\s{2,}", " ", SOURCE_PHRASE.sub("", text.replace("جاوادوک", "JavaDoc")))
@@ -414,7 +433,7 @@ def clean_items(items, pool, names, unique=False):
             if MODE == "dry-run":
                 print(f"  dropped item (duplicate candidate): {c['title']!r}")
             continue
-        fields = {k: drop_flagged(restore_names(str(i.get(k, "")), names)) for k in ("headline", "summary", "why")}
+        fields = {k: drop_flagged(fix_script(restore_names(str(i.get(k, "")), names))) for k in ("headline", "summary", "why")}
         if not fields["headline"] or not fields["summary"]:
             if MODE == "dry-run":
                 print(f"  dropped item (empty after cleaning): {i}")
@@ -483,7 +502,7 @@ def build_board(candidates, today):
     java_pool = [c for c in candidates if c["section"] == "java"]
     ai_items = clean_items(board.get("ai_items", []), ai_pool, names, unique=True) if ai_pool else []
     java_items = clean_items(board.get("java_items", []), java_pool, names, unique=True) if java_pool else []
-    takeaway = drop_flagged(restore_names(str(board.get("takeaway", "")), names)) or DEFAULT_TAKEAWAY
+    takeaway = drop_flagged(fix_script(restore_names(str(board.get("takeaway", "")), names))) or DEFAULT_TAKEAWAY
     if MODE == "dry-run":
         print(f"model returned ai={len(board.get('ai_items', []))} java={len(board.get('java_items', []))}; kept ai={len(ai_items)} java={len(java_items)}; names={names}")
     if not (ai_items or java_items):
