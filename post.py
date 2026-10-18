@@ -24,14 +24,21 @@ AI_BRIEF = "https://aidailybrief.ai"
 # RULE: every news item must have been published in the last FRESH_HOURS hours. Java Annotated Monthly was
 # dropped as a source because it only links to last month's articles.
 FRESH_HOURS = 24
-JAVA_FEEDS = [
-    ("Inside Java", "https://inside.java/feed.xml"),
-    ("Spring", "https://spring.io/blog.atom"),
-    ("Foojay", "https://foojay.io/feed/"),
-    ("IntelliJ IDEA Blog", "https://blog.jetbrains.com/idea/feed/"),
-    ("Baeldung", "https://www.baeldung.com/feed"),
+FEEDS = [  # (section, source, url)
+    ("java", "Inside Java", "https://inside.java/feed.xml"),
+    ("java", "Spring", "https://spring.io/blog.atom"),
+    ("java", "Foojay", "https://foojay.io/feed/"),
+    ("java", "IntelliJ IDEA Blog", "https://blog.jetbrains.com/idea/feed/"),
+    ("java", "InfoQ Java", "https://feed.infoq.com/java/"),
+    ("java", "Quarkus", "https://quarkus.io/feed.xml"),
+    ("java", "LangChain4j releases", "https://github.com/langchain4j/langchain4j/releases.atom"),
+    ("java", "Spring AI releases", "https://github.com/spring-projects/spring-ai/releases.atom"),
+    ("java", "Baeldung", "https://www.baeldung.com/feed"),
+    ("ai", "Simon Willison", "https://simonwillison.net/atom/everything/"),
+    ("ai", "Martin Fowler", "https://martinfowler.com/feed.atom"),
 ]
-MAX_JAVA_CANDIDATES = 8
+MAX_CANDIDATES = {"ai": 5, "java": 8}  # per section, the AI episode counts toward the AI limit
+PER_FEED_MAX = 2  # so one busy feed cannot crowd out the others
 ABSTRACT_MIN = 80
 ABSTRACT_MAX = 380
 BODY_MAX = 3500  # chars of article text given to the LLM per article
@@ -67,8 +74,8 @@ def board_tool(sections):
 
 
 TASKS = {
-    "ai": "- ai_items: 1 to 3 items from the candidates with SECTION: ai (the AI episode). It covers several stories: one item per clearly distinct story, all using the episode url.",
-    "java": "- java_items: 1 to 4 items from the candidates with SECTION: java, each about a DIFFERENT article (one item per article, never two with the same url): pick the most useful ones.",
+    "ai": "- ai_items: 1 to 3 items from the candidates with SECTION: ai: AI news, agentic coding tips and AI-assisted development. The AI episode (if present) covers several stories: one item per clearly distinct story, all using the episode url; a blog post is one item. Each item about a DIFFERENT story.",
+    "java": "- java_items: 1 to 4 items from the candidates with SECTION: java (Java news, frameworks, releases, tooling), each about a DIFFERENT article (one item per article, never two with the same url): pick the most useful ones.",
 }
 BOARD_PROMPT = """You write a developer news board in simple, natural Persian (Farsi) for people reading on their commute. Readers will NOT open the links, so the text itself must teach them something.
 {deliver}
@@ -214,31 +221,37 @@ def feed_items(url):
     return out
 
 
-def fresh_java_candidates(now):
-    """Fresh items from JAVA_FEEDS (newest first, at most MAX_JAVA_CANDIDATES), with article text."""
-    found, seen = [], set()
-    for source, url in JAVA_FEEDS:
+def fresh_candidates(now):
+    """Fresh candidates for both sections: the AI Daily Brief episode, then FEEDS items (newest first per section)."""
+    candidates = []
+    episode = get_ai_brief(now)
+    if episode:
+        candidates.append(episode)
+    found, seen = {"ai": [], "java": []}, {c["url"] for c in candidates}
+    for section, source, url in FEEDS:
         try:
             items = feed_items(url)
         except requests.RequestException as e:
             print(f"{source}: feed failed ({type(e).__name__})")
             continue
-        fresh = [i for i in items if is_fresh(i[2], now)]
+        fresh = sorted((i for i in items if is_fresh(i[2], now)), key=lambda i: i[2], reverse=True)
         print(f"{source}: {len(fresh)} fresh of {len(items)} items")
-        for title, link, when, summary in fresh:
+        for title, link, when, summary in fresh[:PER_FEED_MAX]:
             if link not in seen:
                 seen.add(link)
-                found.append((when, source, title, link, summary))
-    found.sort(key=lambda f: f[0], reverse=True)
-    out = []
-    for when, source, title, link, summary in found[:MAX_JAVA_CANDIDATES]:
-        try:
-            a = article(link, title, get(link))
-        except requests.RequestException:
+                found[section].append((when, source, title, link, summary))
+    for section in ("ai", "java"):
+        room = MAX_CANDIDATES[section] - sum(c["section"] == section for c in candidates)
+        for when, source, title, link, summary in sorted(found[section], key=lambda f: f[0], reverse=True)[:max(room, 0)]:
             a = {"title": title, "abstract": shorten(summary), "text": summary[:BODY_MAX], "url": link}
-        if len(a["abstract"]) >= ABSTRACT_MIN or len(a["text"]) >= 200:
-            out.append({**a, "section": "java", "source": source, "when": when})
-    return out
+            if "github.com" not in link:  # release pages are mostly page chrome: use the feed's release notes
+                try:
+                    a = article(link, title, get(link))
+                except requests.RequestException:
+                    pass
+            if len(a["abstract"]) >= ABSTRACT_MIN or len(a["text"]) >= 200:
+                candidates.append({**a, "section": section, "source": source, "when": when})
+    return sorted(candidates, key=lambda c: c["section"] != "ai")  # AI section first, order otherwise kept
 
 
 def entry(emoji, label, a):
@@ -391,7 +404,7 @@ def call_llm(content, tool):
 
 
 SEPARATOR = "\n\n" + "─" * 12 + "\n\n"
-SECTION_HEADERS = {"ai": "🤖 <b>هوش مصنوعی</b>", "java": "☕ <b>جاوا و Spring</b>"}
+SECTION_HEADERS = {"ai": "🤖 <b>هوش مصنوعی و عامل‌ها</b>", "java": "☕ <b>جاوا و Spring</b>"}
 
 
 def build_board(candidates, today):
@@ -460,8 +473,7 @@ def send(text):
 
 if __name__ == "__main__":
     now = datetime.now(timezone.utc)
-    ai = get_ai_brief(now)
-    candidates = ([ai] if ai else []) + fresh_java_candidates(now)
+    candidates = fresh_candidates(now)
     print(f"FRESH NEWS (published in the last {FRESH_HOURS}h): {len(candidates)} item(s)")
     for c in candidates:
         print(f"  [{c['section']}] {c['when']:%Y-%m-%d %H:%M} | {c['source']} | {c['title']} | {c['url']}")

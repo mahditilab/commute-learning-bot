@@ -11,7 +11,7 @@ Everything the LLM does (AI items, Java items, takeaway, Persian wording, names)
 ## What it does
 A GitHub Actions cron job posts ONE Persian-language news message per day to Telegram. Readers are Iranian developers who read it on their commute and will NOT open the links, so the text itself must teach something.
 
-- Sources (fresh items only): newest episode of https://aidailybrief.ai (AI; weekdays only, date from the `/e/YYYY-MM-DD` URL) and dated Java/Spring feeds in `JAVA_FEEDS` (Inside Java, Spring blog, Foojay, IntelliJ IDEA blog, Baeldung). "Java Annotated Monthly" was dropped as a source: it only links last month's articles, so it can never satisfy the 24h rule.
+- Sources (fresh items only), all configured in `FEEDS` (section, name, url) in `post.py`: **AI section** ("هوش مصنوعی و عامل‌ها"): newest AI Daily Brief episode (weekdays only, date from the `/e/YYYY-MM-DD` URL), Simon Willison and Martin Fowler feeds (agentic-coding tips, AI-assisted/spec-driven development; not Java-specific). **Java section** ("جاوا و Spring"): Inside Java, Spring blog, Foojay, IntelliJ IDEA blog, InfoQ Java, Quarkus, LangChain4j releases, Spring AI releases, Baeldung. "Java Annotated Monthly" was dropped: it only links last month's articles, so it can never satisfy the 24h rule.
 - Output: up to 3 AI items + up to 4 Java items (fewer or none when little is fresh; weekends are thin). Each item = bold headline, 2-3 sentence factual summary, a "why it matters" quote line, a link ("ادامه مطلب"). Dividers between articles, section headers, labeled takeaway at the end. Header has the Jalali (Persian) date.
 - Language: Persian only, written by Claude (model `claude-haiku-5-5`, the cheapest; the user explicitly chose to keep Haiku, twice, over Sonnet).
 - Schedule: `30 4 * * *` UTC = 08:00 Iran time (UTC+3:30, no DST), every day. GitHub cron can start 10-20 min late.
@@ -40,7 +40,7 @@ gh run view $ID --repo mahditilab/commute-learning-bot --log | sed -n '/MODE: dr
 
 ## How the pipeline works (post.py)
 1. `get_ai_brief(now)`: homepage -> newest `/e/YYYY-MM-DD` link -> skipped unless fresh -> episode page (og:title, meta description, ~3.5k chars of body text). aidailybrief.ai has NO RSS feed.
-2. `fresh_java_candidates(now)`: parses each RSS/Atom feed in `JAVA_FEEDS` (`feed_items()`), keeps fresh items, newest first, up to 8 (deduped by URL), fetches each article for its text (falls back to the feed summary). Logs `source: N fresh of M items` per feed.
+2. `fresh_candidates(now)`: AI episode first, then every feed in `FEEDS` (`feed_items()` parses RSS/Atom): keeps fresh items, at most `PER_FEED_MAX`=2 per feed, newest first, capped by `MAX_CANDIDATES` (ai 5, java 8), deduped by URL; fetches each article for its text (GitHub release feeds use the feed's release notes instead of the page). Logs `source: N fresh of M items` per feed.
 3. ONE `call_llm()` with a forced tool call (`publish_board`): schema has three required parts `ai_items` (2-3), `java_items` (3-4), `takeaway`, so output is structured and no JSON parsing is needed. The tool schema (`board_tool()`) and the prompt tasks are built only for sections that have fresh candidates. All candidates (AI episode first, then Java articles, each tagged SECTION/SOURCE/PUBLISHED) go into this one prompt (~10k input tokens). If nothing at all is fresh, `main` prints "No fresh news" and exits without posting.
 4. Deterministic repair of the model output (no LLM):
    - `restore_names()`: Haiku often writes person names in Persian letters (چمث پالیهاپیتیا). The code compares consonant skeletons (`skeleton()`: Persian and Latin letters mapped to a common reduced form) and swaps the Persian spelling for the Latin name the model wrote elsewhere in the same output. Also handles a lone first/last name, and collapses a doubled Latin word ("Java Java Next"). `PERSIAN` must stay letters only: it once included the Arabic semicolon ؛ and caused a false name match. Tested offline on real bad outputs.
@@ -70,6 +70,9 @@ One call: roughly 10k input and 2.5-3.5k output tokens per day on Haiku (the ear
 - Always show a dry-run first, show the actual output in chat, and wait for approval before `test` or `live`. Only post when explicitly told ("run test", "post now").
 - Keep the cheapest model (Haiku); iterate on the prompt and code checks instead of upgrading the model.
 - Short answers; show real output rather than describing it.
+
+## Feed notes
+Verified 2026-10-18 (all respond; Inside Java/Spring/Foojay/Quarkus/nipafx give date-only stamps, the rest give times). Not used: nipafx.dev/feed.xml (good Java deep dives, ~1 post/week), javacodegeeks.com/feed, reddit.com/r/java/.rss (noisy), Helidon and JetBrains AI blogs. 404 at the URLs tried: micronaut.io/feed/, anthropic.com/engineering/rss.xml. Release feeds (LangChain4j, Spring AI) rarely have anything in a 24h window.
 
 ## Ideas not done
 - Weekend runs repeat the latest AI Daily Brief episode (it publishes on weekdays); could skip the AI section on weekends.
