@@ -239,9 +239,11 @@ def feed_items(url):
     return out
 
 
-def on_topic(title, summary):
+def topic_match(title, summary):
+    """The development/AI term that makes a post on-topic ('' if none)."""
     text = f"{title} {summary[:500]}"
-    return bool(TOPIC.search(text) or TOPIC_UPPER.search(text))
+    m = TOPIC.search(text) or TOPIC_UPPER.search(text)
+    return m.group(0) if m else ""
 
 
 def fresh_candidates(now):
@@ -258,11 +260,15 @@ def fresh_candidates(now):
             print(f"{source}: feed failed ({type(e).__name__})")
             continue
         fresh = sorted((i for i in items if is_fresh(i[2], now)), key=lambda i: i[2], reverse=True)
-        note = ""
+        print(f"{source}: {len(fresh)} fresh of {len(items)} items")
         if source in TOPIC_FILTERED:
-            fresh = [i for i in fresh if on_topic(i[0], i[3])]
-            note = f", {len(fresh)} on topic"
-        print(f"{source}: {len([i for i in items if is_fresh(i[2], now)])} fresh of {len(items)} items{note}")
+            kept = []
+            for i in fresh:
+                term = topic_match(i[0], i[3])
+                print(f"  {'on topic via ' + repr(term) if term else 'off topic'}: {i[0]}")
+                if term:
+                    kept.append(i)
+            fresh = kept
         for title, link, when, summary in fresh[:PER_FEED_MAX]:
             if link not in seen:
                 seen.add(link)
@@ -400,11 +406,11 @@ def resolve_candidate(item, pool, used):
 
 
 def clean_items(items, pool, names, unique=False):
-    """Repair the model's items for one section; `unique` keeps one item per candidate."""
+    """Repair the model's items for one section; `unique` keeps one item per candidate (except the AI Daily Brief episode, which holds several stories)."""
     out, used = [], set()
     for i in items:
         c = resolve_candidate(i, pool, used if unique else set())
-        if unique and c["url"] in used:
+        if unique and c["url"] in used and c["source"] != "AI Daily Brief":
             if MODE == "dry-run":
                 print(f"  dropped item (duplicate candidate): {c['title']!r}")
             continue
@@ -475,7 +481,7 @@ def build_board(candidates, today):
     names = sorted(n for n in set(NAME.findall(raw)) if n in text)  # Latin names the model wrote that really occur in the sources
     ai_pool = [c for c in candidates if c["section"] == "ai"]
     java_pool = [c for c in candidates if c["section"] == "java"]
-    ai_items = clean_items(board.get("ai_items", []), ai_pool, names) if ai_pool else []
+    ai_items = clean_items(board.get("ai_items", []), ai_pool, names, unique=True) if ai_pool else []
     java_items = clean_items(board.get("java_items", []), java_pool, names, unique=True) if java_pool else []
     takeaway = drop_flagged(restore_names(str(board.get("takeaway", "")), names)) or DEFAULT_TAKEAWAY
     if MODE == "dry-run":
