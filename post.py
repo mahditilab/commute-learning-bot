@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 # HARD RULE: exactly ONE LLM call per run. No retries, no second pass. Anything the model gets
 # wrong is repaired deterministically in code (see clean_*) or the run falls back to the English digest.
+# RULE: only news published in the last FRESH_HOURS (24) hours is used; with no fresh news nothing is posted.
 import difflib
+import email.utils
 import json
 import os
 import re
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 from html import escape, unescape
 
 import requests
@@ -19,8 +21,17 @@ TARGETS = {
 }
 
 AI_BRIEF = "https://aidailybrief.ai"
-JAM_FEED = "https://blog.jetbrains.com/idea/tag/java-annotated/feed/"
-JAM_SECTIONS = ("Java News", "Java Tutorials")
+# RULE: every news item must have been published in the last FRESH_HOURS hours. Java Annotated Monthly was
+# dropped as a source because it only links to last month's articles.
+FRESH_HOURS = 24
+JAVA_FEEDS = [
+    ("Inside Java", "https://inside.java/feed.xml"),
+    ("Spring", "https://spring.io/blog.atom"),
+    ("Foojay", "https://foojay.io/feed/"),
+    ("IntelliJ IDEA Blog", "https://blog.jetbrains.com/idea/feed/"),
+    ("Baeldung", "https://www.baeldung.com/feed"),
+]
+MAX_JAVA_CANDIDATES = 8
 ABSTRACT_MIN = 80
 ABSTRACT_MAX = 380
 BODY_MAX = 3500  # chars of article text given to the LLM per article
@@ -38,21 +49,29 @@ ITEM_SCHEMA = {
     },
     "required": ["headline", "summary", "why", "url"],
 }
-BOARD_TOOL = {
-    "name": "publish_board",
-    "description": "Submit the finished news board: every field is required.",
-    "input_schema": {
-        "type": "object",
-        "properties": {
-            "ai_items": {"type": "array", "items": ITEM_SCHEMA, "minItems": 2, "maxItems": 3},
-            "java_items": {"type": "array", "items": ITEM_SCHEMA, "minItems": 3, "maxItems": 4},
-            "takeaway": {"type": "string"},
-        },
-        "required": ["ai_items", "java_items", "takeaway"],
-    },
+
+
+def board_tool(sections):
+    """Tool schema with a required array for every section that has fresh news, plus the takeaway."""
+    props, required = {}, []
+    for key, name, most in (("ai", "ai_items", 3), ("java", "java_items", 4)):
+        if key in sections:
+            props[name] = {"type": "array", "items": ITEM_SCHEMA, "minItems": 1, "maxItems": most}
+            required.append(name)
+    props["takeaway"] = {"type": "string"}
+    return {
+        "name": "publish_board",
+        "description": "Submit the finished news board: every field is required.",
+        "input_schema": {"type": "object", "properties": props, "required": required + ["takeaway"]},
+    }
+
+
+TASKS = {
+    "ai": "- ai_items: 1 to 3 items from the candidates with SECTION: ai (the AI episode). It covers several stories: one item per clearly distinct story, all using the episode url.",
+    "java": "- java_items: 1 to 4 items from the candidates with SECTION: java, each about a DIFFERENT article (one item per article, never two with the same url): pick the most useful ones.",
 }
 BOARD_PROMPT = """You write a developer news board in simple, natural Persian (Farsi) for people reading on their commute. Readers will NOT open the links, so the text itself must teach them something.
-You must deliver ALL THREE parts in one tool call: ai_items, java_items and takeaway. A board without java_items or without takeaway is a failure.
+{deliver}
 Rules:
 - Write everything in Persian: short sentences, everyday words, not a literal translation. Use one consistent polite, formal-neutral register everywhere (written style: "می‌کند", "شما"). No colloquial forms like "داره" and no informal "ـت / کن" endings.
 - Latin letters only for product, company, library and language names (Claude, Adobe, JIT, JavaDoc, Valhalla, Java, @note). Every other word must be Persian: use the common Persian word for general terms (e.g. بازسازی/مهندسی معکوس instead of decompile, برجسته کردن instead of highlight, بدون رابط instead of headless).
@@ -67,9 +86,8 @@ Rules:
 - Be concrete and valuable: summary = 2-3 sentences with the actual facts (what happened or is new, names, numbers, how it works), taken from the text. why = one sentence on what it means for a working developer or what they can do with it. No vague filler like "this is important".
 - Each summary must be only about its own headline. Never mix details from different stories.
 - headline: max 10 words.
-- ai_items: 2 or 3 items from the AI episode (first candidate). It covers several stories: one item per clearly distinct story, all using the episode url.
-- java_items: 3 or 4 items from the other candidates, each about a DIFFERENT article (one item per article, never two with the same url): pick the most useful articles.
-- takeaway: 1-2 short sentences with ONE concrete thing to try today, based on your first ai item.
+- All candidates were published in the last 24 hours: present them as today's news. Do not mention dates or the source.
+{task}
 - Keep the whole board (all headlines, summaries, why lines and takeaway together) under 2600 Persian characters.
 
 CANDIDATES:
@@ -135,54 +153,92 @@ def article(url, title, page):
     }
 
 
-def get_ai_brief():
+def parse_time(text):
+    """RFC-822 or ISO-8601 timestamp -> aware datetime (UTC if no zone), or None."""
+    text = text.strip()
     try:
-        path = re.search(r'href="(/e/\d{4}-\d{2}-\d{2})"', get(AI_BRIEF)).group(1)
-        link = AI_BRIEF + path
+        when = email.utils.parsedate_to_datetime(text)
+    except (TypeError, ValueError):
+        try:
+            when = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+    return when if when.tzinfo else when.replace(tzinfo=timezone.utc)
+
+
+def is_fresh(when, now):
+    """Published within the last FRESH_HOURS. Date-only stamps (00:00:00) can't be more precise than the day,
+    so they count as fresh when their date is the cutoff date or later."""
+    if when is None or when > now + timedelta(days=1):
+        return False
+    cutoff = now - timedelta(hours=FRESH_HOURS)
+    when = when.astimezone(timezone.utc)
+    if when.hour == when.minute == when.second == 0:
+        return when.date() >= cutoff.date()
+    return when >= cutoff
+
+
+def get_ai_brief(now):
+    """Newest AI Daily Brief episode if it is fresh, else None. Its date comes from the URL (/e/YYYY-MM-DD)."""
+    try:
+        path = re.search(r'href="(/e/(\d{4}-\d{2}-\d{2}))"', get(AI_BRIEF))
+        link, day = AI_BRIEF + path.group(1), path.group(2)
+        when = datetime.fromisoformat(day).replace(tzinfo=timezone.utc)
+        if not is_fresh(when, now):
+            print(f"AI Daily Brief: newest episode {day} is older than {FRESH_HOURS}h, skipped")
+            return None
         page = get(link)
         title = unescape(re.search(r'property="og:title" content="([^"]*)"', page).group(1))
-        return article(link, title, page)
+        return {**article(link, title, page), "section": "ai", "source": "AI Daily Brief", "when": when}
     except (requests.RequestException, AttributeError):
-        return {"title": "Latest edition", "abstract": "", "text": "", "url": AI_BRIEF}
+        return None
 
 
-def java_pool():
-    """(issue_link, [(url, title)]) from the latest Java Annotated Monthly."""
-    item = get(JAM_FEED).split("<item>")[1]
-    issue_link = re.search(r"<link>(.*?)</link>", item).group(1)
-    body = re.search(r"<content:encoded><!\[CDATA\[(.*?)\]\]>", item, re.S).group(1)
-    pool = []
-    for section in body.split("<h2")[1:]:
-        if re.sub(r"^[^>]*>", "", section).startswith(JAM_SECTIONS):
-            for url, title in re.findall(r'<li><a href="(http[^"]+)"[^>]*>(.*?)</a></li>', section):
-                pool.append((unescape(url).split("?utm_")[0], unescape(re.sub("<[^>]+>", "", title))))
-    return issue_link, pool
+def strip_markup(text):
+    text = re.sub(r"<!\[CDATA\[(.*?)\]\]>", r"\1", text, flags=re.S)
+    return re.sub(r"\s+", " ", unescape(re.sub(r"<[^>]+>", " ", unescape(text)))).strip()
 
 
-def java_articles(day, want):
-    """Up to `want` articles with a usable description, starting at a daily offset."""
-    issue_link, pool = java_pool()
-    found = []
-    for i in range(len(pool)):
-        url, title = pool[(day + i) % len(pool)]
+def feed_items(url):
+    """[(title, link, when, summary)] from an RSS or Atom feed."""
+    out = []
+    for raw in re.split(r"<item[ >]|<entry[ >]", get(url))[1:]:
+        title = re.search(r"<title[^>]*>(.*?)</title>", raw, re.S)
+        hrefs = [h for h in re.findall(r'<link[^>]*?href="([^"]+)"[^>]*>', raw) if 'rel="self"' not in h]
+        link = hrefs[0] if hrefs else (re.search(r"<link>(.*?)</link>", raw, re.S) or [None, ""])[1].strip()
+        stamp = re.search(r"<(?:pubDate|published|updated|dc:date)>(.*?)</", raw)
+        body = re.search(r"<(?:description|summary|content)[^>]*>(.*?)</(?:description|summary|content)>", raw, re.S)
+        if title and link:
+            out.append((strip_markup(title.group(1)), unescape(link), parse_time(stamp.group(1)) if stamp else None,
+                        strip_markup(body.group(1)) if body else ""))
+    return out
+
+
+def fresh_java_candidates(now):
+    """Fresh items from JAVA_FEEDS (newest first, at most MAX_JAVA_CANDIDATES), with article text."""
+    found, seen = [], set()
+    for source, url in JAVA_FEEDS:
         try:
-            page = get(url)
-        except requests.RequestException:
+            items = feed_items(url)
+        except requests.RequestException as e:
+            print(f"{source}: feed failed ({type(e).__name__})")
             continue
-        a = article(url, title, page)
-        if len(a["abstract"]) >= ABSTRACT_MIN:
-            found.append(a)
-            if len(found) == want:
-                break
-    return issue_link, found
-
-
-def get_java(day):
-    try:
-        issue_link, found = java_articles(day, 1)
-        return found[0] if found else {"title": "Java Annotated Monthly", "abstract": "", "url": issue_link}
-    except (requests.RequestException, AttributeError, IndexError):
-        return {"title": "Java Annotated Monthly", "abstract": "", "url": "https://blog.jetbrains.com/idea/tag/java-annotated/"}
+        fresh = [i for i in items if is_fresh(i[2], now)]
+        print(f"{source}: {len(fresh)} fresh of {len(items)} items")
+        for title, link, when, summary in fresh:
+            if link not in seen:
+                seen.add(link)
+                found.append((when, source, title, link, summary))
+    found.sort(key=lambda f: f[0], reverse=True)
+    out = []
+    for when, source, title, link, summary in found[:MAX_JAVA_CANDIDATES]:
+        try:
+            a = article(link, title, get(link))
+        except requests.RequestException:
+            a = {"title": title, "abstract": shorten(summary), "text": summary[:BODY_MAX], "url": link}
+        if len(a["abstract"]) >= ABSTRACT_MIN or len(a["text"]) >= 200:
+            out.append({**a, "section": "java", "source": source, "when": when})
+    return out
 
 
 def entry(emoji, label, a):
@@ -192,15 +248,13 @@ def entry(emoji, label, a):
     return body + escape(a["url"], quote=False)
 
 
-def build_message(today):
-    """Plain English digest, used if the LLM board fails. Makes no LLM call."""
-    day = today.toordinal()
+def build_message(candidates, today):
+    """Plain English digest of the fresh candidates, used if the LLM board fails. Makes no LLM call."""
+    blocks = [entry("🎧" if c["section"] == "ai" else "☕", escape(c["source"], quote=False), c) for c in candidates[:5]]
     return (
         f"🚌 <b>Commute Learning · {today.strftime('%a, %d %b')}</b>\n\n"
-        + entry("🎧", "AI in Dev", get_ai_brief())
-        + "\n\n"
-        + entry("☕", "Java &amp; Spring", get_java(day))
-        + f"\n\n✅ {TAKEAWAYS[day % len(TAKEAWAYS)]}"
+        + "\n\n".join(blocks)
+        + f"\n\n✅ {TAKEAWAYS[today.toordinal() % len(TAKEAWAYS)]}"
     )
 
 
@@ -340,24 +394,30 @@ SEPARATOR = "\n\n" + "─" * 12 + "\n\n"
 SECTION_HEADERS = {"ai": "🤖 <b>هوش مصنوعی</b>", "java": "☕ <b>جاوا و Spring</b>"}
 
 
-def build_board(today):
-    day = today.toordinal()
-    candidates = [get_ai_brief(), *java_articles(day, 8)[1]]
+def build_board(candidates, today):
+    sections = {c["section"] for c in candidates}
     allowed = {c["url"] for c in candidates}
-    text = "\n\n".join(f"TITLE: {c['title']}\nURL: {c['url']}\nTEXT: {c['text'] or c['abstract']}" for c in candidates)
-    board = call_llm(BOARD_PROMPT + text, BOARD_TOOL)
+    text = "\n\n".join(
+        f"SECTION: {c['section']}\nSOURCE: {c['source']}\nPUBLISHED: {c['when']:%Y-%m-%d}\nTITLE: {c['title']}\nURL: {c['url']}\nTEXT: {c['text'] or c['abstract']}"
+        for c in candidates
+    )
+    parts = [n for k, n in (("ai", "ai_items"), ("java", "java_items")) if k in sections] + ["takeaway"]
+    deliver = f"You must deliver ALL parts in one tool call: {', '.join(parts)}. A board missing any of them is a failure."
+    task = "\n".join(TASKS[k] for k in ("ai", "java") if k in sections)
+    task += "\n- takeaway: 1-2 short sentences with ONE concrete thing to try today, based on your first item."
+    board = call_llm(BOARD_PROMPT.replace("{deliver}", deliver).replace("{task}", task) + text, board_tool(sections))
 
     raw = " ".join(
         str(i.get(k, "")) for part in ("ai_items", "java_items") for i in board.get(part, []) for k in ("headline", "summary", "why")
     )
     names = sorted(n for n in set(NAME.findall(raw)) if n in text)  # Latin names the model wrote that really occur in the sources
-    ai_items = clean_items(board.get("ai_items", []), allowed, names)
-    java_items = clean_items(board.get("java_items", []), allowed, names, seen_urls=set())
+    ai_items = clean_items(board.get("ai_items", []), allowed, names) if "ai" in sections else []
+    java_items = clean_items(board.get("java_items", []), allowed, names, seen_urls=set()) if "java" in sections else []
     takeaway = drop_flagged(restore_names(str(board.get("takeaway", "")), names)) or DEFAULT_TAKEAWAY
     if MODE == "dry-run":
         print(f"model returned ai={len(board.get('ai_items', []))} java={len(board.get('java_items', []))}; kept ai={len(ai_items)} java={len(java_items)}; names={names}")
-    if not ai_items or len(java_items) < 2:
-        raise ValueError("incomplete board from the single LLM call")
+    if not (ai_items or java_items):
+        raise ValueError("no usable items from the single LLM call")
 
     items = [("ai", i) for i in ai_items] + [("java", i) for i in java_items]
 
@@ -399,11 +459,20 @@ def send(text):
 
 
 if __name__ == "__main__":
+    now = datetime.now(timezone.utc)
+    ai = get_ai_brief(now)
+    candidates = ([ai] if ai else []) + fresh_java_candidates(now)
+    print(f"FRESH NEWS (published in the last {FRESH_HOURS}h): {len(candidates)} item(s)")
+    for c in candidates:
+        print(f"  [{c['section']}] {c['when']:%Y-%m-%d %H:%M} | {c['source']} | {c['title']} | {c['url']}")
+    if not candidates:
+        print("No fresh news, nothing to post.")  # an old-news fallback would break the 24h rule
+        raise SystemExit(0)
     try:
-        text = build_board(date.today())
+        text = build_board(candidates, now.date())
     except Exception as e:  # any LLM/parse failure: fall back to the plain digest (no second LLM call)
         print(f"Board failed ({type(e).__name__}: {e}); using plain digest")
-        text = build_message(date.today())
+        text = build_message(candidates, now.date())
     print(f"[{visible_len(text)} chars]\n{text}")
     if MODE != "dry-run":
         send(text)

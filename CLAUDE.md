@@ -5,11 +5,14 @@ Repo: https://github.com/mahditilab/commute-learning-bot (private, owner `mahdit
 ## HARD RULE (set by the user, 2026-10-17): exactly ONE LLM call per run
 Everything the LLM does (AI items, Java items, takeaway, Persian wording, names) must happen in a SINGLE call. No retries, no second pass, no "fix-up" call, no per-section calls. If the single call is incomplete or flawed, repair it deterministically in code, or fall back to the English digest (which makes no LLM call). `call_llm()` in `post.py` enforces this: a second call raises `RuntimeError`. Do not remove that guard and do not add LLM calls. If quality needs improving, change the prompt, the schema, or the deterministic repair code.
 
+## RULE (set by the user, 2026-10-18): all news must be from the last 24 hours
+`FRESH_HOURS = 24` in `post.py`. Every item given to the LLM must have been published within the last 24 hours (`is_fresh()`). Feeds with only a date (time 00:00:00) can't be more precise than the day, so such an item counts as fresh when its date is the cutoff date or later (in practice: yesterday or today, UTC; that can be up to ~48h old). If NOTHING is fresh the run posts nothing (an old-news fallback would break the rule); if only one section (AI or Java) has fresh news, the message contains only that section, and the prompt and tool schema are built for just those sections.
+
 ## What it does
 A GitHub Actions cron job posts ONE Persian-language news message per day to Telegram. Readers are Iranian developers who read it on their commute and will NOT open the links, so the text itself must teach something.
 
-- Sources: newest episode of https://aidailybrief.ai (AI) and the latest "Java Annotated Monthly" issue on the JetBrains blog (Java/Spring; the issue only lists titles+links, so each linked article is fetched).
-- Output: 2-3 AI items + 3-4 Java items. Each item = bold headline, 2-3 sentence factual summary, a "why it matters" quote line, a link ("ادامه مطلب"). Dividers between articles, section headers, labeled takeaway at the end. Header has the Jalali (Persian) date.
+- Sources (fresh items only): newest episode of https://aidailybrief.ai (AI; weekdays only, date from the `/e/YYYY-MM-DD` URL) and dated Java/Spring feeds in `JAVA_FEEDS` (Inside Java, Spring blog, Foojay, IntelliJ IDEA blog, Baeldung). "Java Annotated Monthly" was dropped as a source: it only links last month's articles, so it can never satisfy the 24h rule.
+- Output: up to 3 AI items + up to 4 Java items (fewer or none when little is fresh; weekends are thin). Each item = bold headline, 2-3 sentence factual summary, a "why it matters" quote line, a link ("ادامه مطلب"). Dividers between articles, section headers, labeled takeaway at the end. Header has the Jalali (Persian) date.
 - Language: Persian only, written by Claude (model `claude-haiku-5-5`, the cheapest; the user explicitly chose to keep Haiku, twice, over Sonnet).
 - Schedule: `30 4 * * *` UTC = 08:00 Iran time (UTC+3:30, no DST), every day. GitHub cron can start 10-20 min late.
 
@@ -36,16 +39,16 @@ gh run view $ID --repo mahditilab/commute-learning-bot --log | sed -n '/MODE: dr
 ```
 
 ## How the pipeline works (post.py)
-1. `get_ai_brief()`: homepage -> newest `/e/YYYY-MM-DD` link -> episode page (og:title, meta description, ~3.5k chars of body text). aidailybrief.ai has NO RSS feed.
-2. `java_articles(day, 8)`: JetBrains feed `.../idea/tag/java-annotated/feed/` -> sections "Java News" and "Java Tutorials" -> single-link `<li>` items -> fetch each article; keep those with a meta description of 80+ chars; start offset rotates by `date.toordinal()` so days differ.
-3. ONE `call_llm()` with a forced tool call (`publish_board`): schema has three required parts `ai_items` (2-3), `java_items` (3-4), `takeaway`, so output is structured and no JSON parsing is needed. All candidates (AI episode first, then Java articles) go into this one prompt (~10k input tokens).
+1. `get_ai_brief(now)`: homepage -> newest `/e/YYYY-MM-DD` link -> skipped unless fresh -> episode page (og:title, meta description, ~3.5k chars of body text). aidailybrief.ai has NO RSS feed.
+2. `fresh_java_candidates(now)`: parses each RSS/Atom feed in `JAVA_FEEDS` (`feed_items()`), keeps fresh items, newest first, up to 8 (deduped by URL), fetches each article for its text (falls back to the feed summary). Logs `source: N fresh of M items` per feed.
+3. ONE `call_llm()` with a forced tool call (`publish_board`): schema has three required parts `ai_items` (2-3), `java_items` (3-4), `takeaway`, so output is structured and no JSON parsing is needed. The tool schema (`board_tool()`) and the prompt tasks are built only for sections that have fresh candidates. All candidates (AI episode first, then Java articles, each tagged SECTION/SOURCE/PUBLISHED) go into this one prompt (~10k input tokens). If nothing at all is fresh, `main` prints "No fresh news" and exits without posting.
 4. Deterministic repair of the model output (no LLM):
    - `restore_names()`: Haiku often writes person names in Persian letters (چمث پالیهاپیتیا). The code compares consonant skeletons (`skeleton()`: Persian and Latin letters mapped to a common reduced form) and swaps the Persian spelling for the Latin name the model wrote elsewhere in the same output. Also handles a lone first/last name, and collapses a doubled Latin word ("Java Java Next"). `PERSIAN` must stay letters only: it once included the Arabic semicolon ؛ and caused a false name match. Tested offline on real bad outputs.
    - `drop_flagged()`: first cuts adverbial source phrases out of the sentence (`SOURCE_PHRASE`: "در این گفتار", "به گفته منبع،" ...) so the sentence and its subject (e.g. a person's name) survive; then deletes any sentence still matching `FORBIDDEN` (the source as subject: "این گزارش ... مرور می‌کند", "نویسنده", "منبع", "متن همچنین/استدلال می‌کند ...", "این خلاصه"; but not "منبع‌باز"/"متن‌باز" = open source, and not "متن یادداشت" = a message's text); fixes "جاوادوک" -> "JavaDoc". An item whose headline/summary becomes empty is dropped. (Whole-sentence deletion alone had removed the only sentence naming the speaker and left an orphan "او".)
    - URLs must come from the candidate list; one Java item per URL.
-   - Takeaway falls back to `DEFAULT_TAKEAWAY` if empty. If fewer than 1 AI or 2 Java items survive, raise -> English digest fallback.
+   - Takeaway falls back to `DEFAULT_TAKEAWAY` if empty. If no item survives, raise -> English digest fallback (built from the same fresh candidates, still no LLM).
 5. `build_board()` renders HTML (Telegram `parse_mode=HTML`), drops trailing items if over 4096 visible chars, `send()` posts with link previews disabled.
-6. If anything raises in the board path, `main` falls back to `build_message()`: a plain English digest (title + meta description + link). "Board failed" in the log means this happened.
+6. If anything raises in the board path, `main` falls back to `build_message()`: a plain English digest of the fresh candidates (title + meta description + link). "Board failed" in the log means this happened.
 
 ## Persian / RTL rules (hard-won, keep them)
 - Telegram picks text direction from the first strong character, so EVERY headline/summary/why/takeaway must start with a Persian word. `rtl()` prefixes U+200F as a safety net when the model slips (e.g. a headline that begins with a Latin person name).
@@ -56,7 +59,7 @@ gh run view $ID --repo mahditilab/commute-learning-bot --log | sed -n '/MODE: dr
 One call: roughly 10k input and 2.5-3.5k output tokens per day on Haiku (the earlier multi-call design with retries reached 22k in / 5.4k out in the worst case). Dry runs print usage.
 
 ## Gotchas
-- The JetBrains blog sits behind an AWS WAF bot challenge (HTTP 202, empty body). It blocked the user's laptop after many requests but not GitHub runners. If the runner is ever blocked, the Java list is empty and the run falls back to the English digest.
+- The JetBrains blog sits behind an AWS WAF bot challenge (HTTP 202, empty body) for some IPs (it blocked the user's laptop after many requests, not GitHub runners). A failing feed is skipped and logged (`feed failed`); the other feeds still run.
 - The user's `~/.claude/hooks/guard-destructive.sh` sometimes wrongly blocks Bash commands as "force push" (seen when `git push -q` was chained with other commands, and with the `-f` flag of `gh workflow run`). Never bypass it: run edit, `git commit && git push -q`, and `gh workflow run ... --raw-field` as separate commands.
 - Model output is not deterministic; Haiku still occasionally writes an awkward phrase or a wrong attribution. Review dry-run output before `test`/`live`, and spot-check facts against the source pages.
 - History of what did NOT work (do not retry): (a) one combined call with a flat `items` list and a `section` field: Haiku returned only the AI items and no takeaway; (b) a `person` schema field with code prefixing "Name: headline": the model still wrote the transliterated name in the headline, so names were duplicated; (c) prompt-only rules for names and forbidden phrases: ignored in 3/3 runs. The current design (required `ai_items`/`java_items`/`takeaway` arrays + deterministic repair) replaces the earlier multi-call design (per-section calls, retries, a headline-fix call), which the user rejected for cost and complexity.
