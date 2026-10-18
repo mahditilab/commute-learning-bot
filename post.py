@@ -50,7 +50,7 @@ TOPIC_TERMS = [  # whole words, case-insensitive, optional plural
     "Docker", "Kubernetes", "deployment", "observability", "OpenTelemetry", "cloud", "serverless", "Terraform",
     "database", "Postgres", "vector database", "cache", "Kafka", "streaming",
     "security", "vulnerability", "supply chain", "authentication", "OAuth",
-    "performance", "profiling", "garbage collection", "memory", "IntelliJ", "Maven", "Gradle", "Git", "release", "open source",
+    "performance", "profiling", "garbage collection", "memory", "IntelliJ", "Maven", "Gradle", "Git", "open source",
 ]
 TOPIC_ACRONYMS = ["AI", "LLM", "GPT", "RAG", "MCP", "API", "REST", "JVM", "JDK", "JPA", "JIT", "TDD", "SQL", "CVE", "IDE", "CI/CD"]  # case-sensitive
 TOPIC = re.compile(r"(?<!\w)(?:" + "|".join(re.escape(t) for t in TOPIC_TERMS) + r")(?:s|es)?(?!\w)", re.I)
