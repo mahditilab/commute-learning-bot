@@ -76,11 +76,11 @@ TOPIC_TERMS = [  # whole words, case-insensitive, optional plural
 TOPIC_ACRONYMS = ["AI", "LLM", "GPT", "RAG", "MCP", "API", "REST", "JVM", "JDK", "JPA", "JIT", "TDD", "SQL", "CVE", "IDE", "CI/CD"]  # case-sensitive
 TOPIC = re.compile(r"(?<!\w)(?:" + "|".join(re.escape(t) for t in TOPIC_TERMS) + r")(?:s|es)?(?!\w)", re.I)
 TOPIC_UPPER = re.compile(r"(?<!\w)(?:" + "|".join(re.escape(t) for t in TOPIC_ACRONYMS) + r")(?!\w)")
-MAX_CANDIDATES = {"ai": 5, "java": 8, "cloud": 8}  # per section, the AI episode counts toward the AI limit
+MAX_CANDIDATES = {"ai": 4, "java": 6, "cloud": 6}  # per section, the AI episode counts toward the AI limit
 PER_FEED_MAX = 2  # so one busy feed cannot crowd out the others
 ABSTRACT_MIN = 80
 ABSTRACT_MAX = 380
-BODY_MAX = 3500  # chars of article text given to the LLM per article
+BODY_MAX = 2500  # chars of article text given to the LLM per article
 TEXT_MAX = 4096  # Telegram message limit
 
 LLM_KEY = os.environ.get("LLM_API_KEY", "")
@@ -427,10 +427,17 @@ EN_MONTHS = dict(zip(
 MONTH = re.compile(r"(?<=[\d۰-۹] )(" + "|".join(EN_MONTHS) + r")\b|\b(" + "|".join(EN_MONTHS) + r")(?= [\d۰-۹])", re.I)
 
 
-def fix_script(text):
-    """A stray Persian letter glued in front of a Latin word is removed ('اaugust' -> 'august'); an English month
-    name next to a number becomes the Persian month name."""
-    text = re.sub(r"(?<![\u0622-\u06CC\w])[\u0622-\u06CC]{1,2}(?=[A-Za-z])", "", text)
+def fix_script(text, sources=""):
+    """A stray Persian letter glued in front of a Latin word is repaired ('اaugust' -> 'august'; 'تلemetry' ->
+    'telemetry' when that word occurs in the sources); an English month name next to a number becomes Persian."""
+    def glued(m):
+        tail = m.group(2)
+        for w in set(re.findall(r"[A-Za-z]{%d,%d}" % (len(tail) + 1, len(tail) + 3), sources)):
+            if w.lower().endswith(tail.lower()):
+                return w
+        return tail
+
+    text = re.sub(r"(?<![\u0622-\u06CC\w])([\u0622-\u06CC]{1,2})([A-Za-z]+)", glued, text)
     return MONTH.sub(lambda m: EN_MONTHS[(m.group(1) or m.group(2)).capitalize()], text)
 
 
@@ -461,7 +468,7 @@ def resolve_candidate(item, pool, used):
     return best
 
 
-def clean_items(items, pool, names, unique=False):
+def clean_items(items, pool, names, unique=False, sources=""):
     """Repair the model's items for one section; `unique` keeps one item per candidate (except the AI Daily Brief episode, which holds several stories)."""
     out, used = [], set()
     for i in items:
@@ -470,7 +477,7 @@ def clean_items(items, pool, names, unique=False):
             if MODE == "dry-run":
                 print(f"  dropped item (duplicate candidate): {c['title']!r}")
             continue
-        fields = {k: drop_flagged(fix_script(restore_names(str(i.get(k, "")), names))) for k in ("headline", "summary", "why")}
+        fields = {k: drop_flagged(fix_script(restore_names(str(i.get(k, "")), names), sources)) for k in ("headline", "summary", "why")}
         if not fields["headline"] or not fields["summary"]:
             if MODE == "dry-run":
                 print(f"  dropped item (empty after cleaning): {i}")
@@ -538,8 +545,8 @@ def build_board(candidates, today):
     kept = {}
     for key, field, _, _ in SECTIONS:
         pool = [c for c in candidates if c["section"] == key]
-        kept[key] = clean_items(board.get(field, []), pool, names, unique=True) if pool else []
-    takeaway = drop_flagged(fix_script(restore_names(str(board.get("takeaway", "")), names))) or DEFAULT_TAKEAWAY
+        kept[key] = clean_items(board.get(field, []), pool, names, unique=True, sources=text) if pool else []
+    takeaway = drop_flagged(fix_script(restore_names(str(board.get("takeaway", "")), names), text)) or DEFAULT_TAKEAWAY
     if MODE == "dry-run":
         print("model returned " + " ".join(f"{k}={len(board.get(f, []))}" for k, f, _, _ in SECTIONS if k in sections)
               + "; kept " + " ".join(f"{k}={len(v)}" for k, v in kept.items() if k in sections) + f"; names={names}")
@@ -564,8 +571,11 @@ def build_board(candidates, today):
         )
 
     message = render(items)
+    order = [key for key, *_ in SECTIONS]
     while visible_len(message) > TEXT_MAX and len(items) > 1:
-        items = items[:-1]  # safety net: drop the last item so the message fits
+        counts = {k: sum(s == k for s, _ in items) for k in order}
+        victim = max((k for k in order if counts[k]), key=lambda k: (counts[k], order.index(k)))
+        items.pop(max(n for n, (s, _) in enumerate(items) if s == victim))  # safety net: shrink the fullest section
         message = render(items)
     return message
 
