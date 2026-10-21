@@ -419,7 +419,7 @@ def restore_names(text, names):
     for part in {p for name in names for p in name.split()}:  # a lone first or last name
         target = skeleton(part)
         for i, w in enumerate(words):
-            if len(target) >= 3 and PERSIAN.search(w) and skeleton(w) == target:
+            if len(target) >= 3 and PERSIAN.search(w) and re.search(r"[A-Za-z]", w) and skeleton(w) == target:  # mixed script only: plain Persian words like مثل sound like Metal
                 tail = re.search(r"[^\w\u200c]+$", w)
                 words[i] = part + (tail.group(0) if tail else "")
     return re.sub(r"\b([A-Za-z]+) \1\b", r"\1", " ".join(words))
