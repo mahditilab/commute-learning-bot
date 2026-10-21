@@ -42,6 +42,8 @@ FEEDS = [  # (section, source, url)
     ("java", "Baeldung", "https://www.baeldung.com/feed"),
     ("ai", "Simon Willison", "https://simonwillison.net/atom/everything/"),
     ("ai", "Martin Fowler", "https://martinfowler.com/feed.atom"),
+    ("ai", "Claude (YouTube)", "https://www.youtube.com/feeds/videos.xml?channel_id=UCV03SRZXJEz-hchIAogeJOg"),
+    ("ai", "GitHub (YouTube)", "https://www.youtube.com/feeds/videos.xml?channel_id=UC7c3Kb6jYCRj4JOHHZTxKsQ"),
     ("cloud", "AWS News Blog", "https://aws.amazon.com/blogs/aws/feed/"),
     ("cloud", "AWS What's New", "https://aws.amazon.com/about-aws/whats-new/recent/feed/"),
     ("cloud", "AWS Architecture Blog", "https://aws.amazon.com/blogs/architecture/feed/"),
@@ -57,9 +59,9 @@ FEEDS = [  # (section, source, url)
     ("cloud", "Liara", "https://liara.ir/blog/"),  # Iranian provider, Persian; no feed: read by liara_items()
 ]
 PER_FEED_CAP = {"AWS What's New": 1, "Google Cloud Blog": 1}  # noisy feeds, otherwise PER_FEED_MAX
-SUMMARY_ONLY = ("github.com", "cloud.google.com/release-notes")  # pages that are mostly chrome: use the feed's own text
+SUMMARY_ONLY = ("github.com", "cloud.google.com/release-notes", "youtube.com/")  # video pages: the description is all we have  # pages that are mostly chrome: use the feed's own text
 # General-interest feeds: only posts about development or AI pass (title + first 500 chars of the summary).
-TOPIC_FILTERED = {"Simon Willison", "Martin Fowler"}
+TOPIC_FILTERED = {"Simon Willison", "Martin Fowler", "GitHub (YouTube)"}
 TOPIC_TERMS = [  # whole words, case-insensitive, optional plural
     "artificial intelligence", "language model", "Claude", "Gemini", "Copilot", "Cursor", "Junie", "prompt", "embedding",
     "fine-tuning", "inference", "agent", "agentic", "coding agent", "vibe coding", "AI-assisted", "spec-driven",
@@ -135,6 +137,7 @@ Rules:
 - headline: max 10 words.
 - All candidates were published in the last 24 hours: present them as today's news. Do not mention dates or the source.
 {task}
+- A candidate whose SOURCE ends with (YouTube) is a video: its text is only the video description, so say it is a video (ویدیو) and never claim anything that is not in the description.
 - Keep the whole board (all headlines, summaries, why lines and takeaway together) under 3300 Persian characters.
 
 CANDIDATES:
@@ -254,7 +257,7 @@ def feed_items(url):
         hrefs = [h for h in re.findall(r'<link[^>]*?href="([^"]+)"[^>]*>', raw) if 'rel="self"' not in h]
         link = hrefs[0] if hrefs else (re.search(r"<link>(.*?)</link>", raw, re.S) or [None, ""])[1].strip()
         stamp = re.search(r"<(?:pubDate|published|updated|dc:date)>(.*?)</", raw)
-        body = re.search(r"<(?:description|summary|content)[^>]*>(.*?)</(?:description|summary|content)>", raw, re.S)
+        body = re.search(r"<(?:description|summary|content|media:description)[^>]*>(.*?)</(?:description|summary|content|media:description)>", raw, re.S)
         if title and link:
             out.append((strip_markup(title.group(1)), unescape(link), parse_time(stamp.group(1)) if stamp else None,
                         strip_markup(body.group(1)) if body else ""))
@@ -292,6 +295,7 @@ def fresh_candidates(now):
     if episode:
         candidates.append(episode)
     found, seen = {key: [] for key, *_ in SECTIONS}, {c["url"] for c in candidates}
+    seen_titles = set()  # (source, title): a YouTube Short and its long video share a title
     for section, source, url in FEEDS:
         try:
             items = READERS[source]() if source in READERS else feed_items(url)
@@ -309,8 +313,9 @@ def fresh_candidates(now):
                     kept.append(i)
             fresh = kept
         for title, link, when, summary in fresh[:PER_FEED_CAP.get(source, PER_FEED_MAX)]:
-            if link not in seen:
+            if link not in seen and (source, title) not in seen_titles:
                 seen.add(link)
+                seen_titles.add((source, title))
                 if source == "Google Cloud release notes":  # entry titles are bare dates
                     title = f"Google Cloud release notes, {title}"
                 found[section].append((when, source, title, link, summary))
