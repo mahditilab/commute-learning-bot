@@ -146,7 +146,7 @@ DEFAULT_TAKEAWAY = "امروز یکی از موضوع‌های بالا را د�
 
 # sentences that refer to the source itself are deleted from the output
 FORBIDDEN = re.compile(
-    r"این (بخش|گفتار|مقاله|پادکست|قسمت|سخنرانی|تحلیل|متن|صفحه|ارائه|برنامه|گزارش|نوشته|خلاصه)|گزارش می‌گوید|نویسنده|به گفته این|منبع(?![\u200c ]?باز)|(?:^|\s)متن (?:همچنین|نیز)\s|(?:^|\s)متن (?:استدلال|اشاره|توضیح|می‌گوید|نشان|بیان|معرفی|مرور|تأکید)"  # "منبع" = the source, but keep "منبع‌باز" (open source)
+    r"این (بخش|گفتار|مقاله|پادکست|قسمت|سخنرانی|تحلیل|متن|صفحه|ارائه|برنامه|گزارش|نوشته|خلاصه)|گزارش می‌گوید|نویسنده|به گفته این|متن خبر|منبع(?![\u200c ]?باز)|(?:^|\s)متن (?:همچنین|نیز)\s|(?:^|\s)متن (?:استدلال|اشاره|توضیح|می‌گوید|نشان|بیان|معرفی|مرور|تأکید)"  # "منبع" = the source, but keep "منبع‌باز" (open source)
 )
 
 # a flagged phrase used as an adverbial ("در این گفتار", "به گفته منبع،") is cut out and the sentence is kept
@@ -487,6 +487,8 @@ def clean_items(items, pool, names, unique=False, sources=""):
             if MODE == "dry-run":
                 print(f"  dropped item (empty after cleaning): {i}")
             continue  # nothing usable left after removing flagged sentences
+        if c["source"].endswith("(YouTube)") and "ویدیو" not in fields["headline"] + fields["summary"]:
+            fields["headline"] = "ویدیو: " + fields["headline"]  # its text is only a description: readers must know it is a video
         used.add(c["url"])
         out.append({**fields, "url": c["url"]})
     return out
