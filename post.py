@@ -137,7 +137,7 @@ Rules:
 - headline: max 10 words.
 - All candidates were published in the last 24 hours: present them as today's news. Do not mention dates or the source.
 {task}
-- A candidate whose SOURCE ends with (YouTube) is a video: its text is only the video description, so say it is a video (ویدیو) and never claim anything that is not in the description.
+- A candidate whose SOURCE ends with (YouTube) is a video: its text is only the video description. Never claim anything that is not in the description, and never write sentences about the description or about the video itself (the code puts the label «ویدیو:» in front of the headline).
 - Keep the whole board (all headlines, summaries, why lines and takeaway together) under 3300 Persian characters.
 
 CANDIDATES:
@@ -146,12 +146,12 @@ DEFAULT_TAKEAWAY = "امروز یکی از موضوع‌های بالا را د�
 
 # sentences that refer to the source itself are deleted from the output
 FORBIDDEN = re.compile(
-    r"این (بخش|گفتار|مقاله|پادکست|قسمت|سخنرانی|تحلیل|متن|صفحه|ارائه|برنامه|گزارش|نوشته|خلاصه)|گزارش می‌گوید|نویسنده|به گفته این|متن خبر|منبع(?![\u200c ]?باز)|(?:^|\s)متن (?:همچنین|نیز)\s|(?:^|\s)متن (?:استدلال|اشاره|توضیح|می‌گوید|نشان|بیان|معرفی|مرور|تأکید)"  # "منبع" = the source, but keep "منبع‌باز" (open source)
+    r"این (بخش|گفتار|مقاله|پادکست|قسمت|سخنرانی|تحلیل|متن|صفحه|ارائه|برنامه|گزارش|نوشته|خلاصه|خبر)|گزارش می‌گوید|نویسنده|به گفته این|متن خبر|این یک ویدیو|توضیح(?:ات)? (?:آن|ویدیو)(?= فقط)|توضیح ویدیو|منبع(?![\u200c ]?باز)|(?:^|\s)متن (?:همچنین|نیز)\s|(?:^|\s)متن (?:استدلال|اشاره|توضیح|می‌گوید|نشان|بیان|معرفی|مرور|تأکید)"  # "منبع" = the source, but keep "منبع‌باز" (open source)
 )
 
 # a flagged phrase used as an adverbial ("در این گفتار", "به گفته منبع،") is cut out and the sentence is kept
 SOURCE_PHRASE = re.compile(
-    r"(?:به گفته|بر اساس|طبق|در|از|توسط)\s+(?:این (?:بخش|گفتار|مقاله|پادکست|قسمت|سخنرانی|تحلیل|متن|صفحه|ارائه|برنامه|گزارش|نوشته|خلاصه)|منبع(?![\u200c ]?باز))[،,]?\s*"
+    r"(?:به گفته|بر اساس|طبق|در|از|توسط)\s+(?:این (?:بخش|گفتار|مقاله|پادکست|قسمت|سخنرانی|تحلیل|متن|صفحه|ارائه|برنامه|گزارش|نوشته|خلاصه|خبر)|منبع(?![\u200c ]?باز))[،,]?\s*"
     r"|(?:به گفته|بر اساس|طبق)\s+متن(?![\u200c ]?باز)[،,]?\s*"
 )
 
@@ -487,7 +487,7 @@ def clean_items(items, pool, names, unique=False, sources=""):
             if MODE == "dry-run":
                 print(f"  dropped item (empty after cleaning): {i}")
             continue  # nothing usable left after removing flagged sentences
-        if c["source"].endswith("(YouTube)") and "ویدیو" not in fields["headline"] + fields["summary"]:
+        if c["source"].endswith("(YouTube)") and "ویدیو" not in fields["headline"]:
             fields["headline"] = "ویدیو: " + fields["headline"]  # its text is only a description: readers must know it is a video
         used.add(c["url"])
         out.append({**fields, "url": c["url"]})
