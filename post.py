@@ -7,6 +7,7 @@ import email.utils
 import json
 import os
 import re
+import time
 from datetime import date, datetime, timedelta, timezone
 from html import escape, unescape
 from urllib.parse import quote
@@ -173,9 +174,15 @@ NAME = re.compile(r"\b[A-Z][a-zñéáíóúü]+(?: [A-Z][a-zñéáíóúü]+)+\b
 
 
 def get(url):
-    r = requests.get(url, timeout=15, headers={"User-Agent": "commute-learning-bot"})
-    r.raise_for_status()
-    return r.content.decode("utf-8", errors="replace")  # r.text guesses Latin-1 when a page declares no charset
+    for attempt in (1, 2):  # one retry: feeds and sites fail transiently (HTTP errors, timeouts)
+        try:
+            r = requests.get(url, timeout=15, headers={"User-Agent": "commute-learning-bot"})
+            r.raise_for_status()
+            return r.content.decode("utf-8", errors="replace")  # r.text guesses Latin-1 when a page declares no charset
+        except requests.RequestException:
+            if attempt == 2:
+                raise
+            time.sleep(2)
 
 
 def meta_description(page):
@@ -300,7 +307,7 @@ def fresh_candidates(now):
         try:
             items = READERS[source]() if source in READERS else feed_items(url)
         except FEED_ERRORS as e:
-            print(f"{source}: feed failed ({type(e).__name__})")
+            print(f"{source}: feed failed ({type(e).__name__}: {str(e)[:120]})")
             continue
         fresh = sorted((i for i in items if is_fresh(i[2], now)), key=lambda i: i[2], reverse=True)
         print(f"{source}: {len(fresh)} fresh of {len(items)} items")
@@ -453,6 +460,28 @@ def drop_flagged(text):
     return " ".join(s for s in sentences if not FORBIDDEN.search(s)).strip()
 
 
+def as_items(value, name):
+    """The model's items as a list of dicts. Haiku sometimes returns the array as a JSON string or its elements as
+    JSON strings (that crashed a live run with "'str' object has no attribute 'get'")."""
+    original, out = value, []
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except ValueError:
+            value = []
+    for i in value if isinstance(value, list) else []:
+        if isinstance(i, str):
+            try:
+                i = json.loads(i)
+            except ValueError:
+                continue
+        if isinstance(i, dict):
+            out.append(i)
+    if out != original:
+        print(f"note: {name} was not a clean list of objects ({type(original).__name__}); recovered {len(out)} item(s)")
+    return out
+
+
 def resolve_candidate(item, pool, used):
     """The candidate an item is about: its `candidate` id if valid, else the unused candidate sharing most words."""
     by_id = {c["id"]: c for c in pool}
@@ -495,6 +524,7 @@ def clean_items(items, pool, names, unique=False, sources=""):
 
 
 _llm_calls = 0
+LAST_RAW = None  # the model's last raw tool input, printed when the board fails
 
 
 def call_llm(content, tool):
@@ -519,6 +549,8 @@ def call_llm(content, tool):
         raise RuntimeError(f"Anthropic API {r.status_code}: {r.text[:300]}")
     data = r.json()
     result = next(b["input"] for b in data["content"] if b["type"] == "tool_use")
+    global LAST_RAW
+    LAST_RAW = result
     if MODE == "dry-run":  # full transparency in the (private) Actions log; never in test/live
         u = data["usage"]
         print(f"===== PROMPT ({len(content)} chars) =====\n{content}")
@@ -544,6 +576,8 @@ def build_board(candidates, today):
     task = "\n".join(TASKS[key] for key, *_ in SECTIONS if key in sections)
     task += "\n- takeaway: 1-2 short sentences with ONE concrete thing to try today, based on your first item."
     board = call_llm(BOARD_PROMPT.replace("{deliver}", deliver).replace("{task}", task) + text, board_tool(sections))
+    for key, field, _, _ in SECTIONS:
+        board[field] = as_items(board.get(field, []), field) if key in sections else []
 
     raw = " ".join(
         str(i.get(k, "")) for _, field, _, _ in SECTIONS for i in board.get(field, []) for k in ("headline", "summary", "why")
@@ -614,6 +648,8 @@ if __name__ == "__main__":
         text = build_board(candidates, now.date())
     except Exception as e:  # any LLM/parse failure: fall back to the plain digest (no second LLM call)
         print(f"Board failed ({type(e).__name__}: {e}); using plain digest")
+        if LAST_RAW is not None:
+            print("raw LLM output (truncated): " + json.dumps(LAST_RAW, ensure_ascii=False)[:2500])
         text = build_message(candidates, now.date())
     print(f"[{visible_len(text)} chars]\n{text}")
     if MODE != "dry-run":
