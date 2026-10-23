@@ -460,6 +460,22 @@ def drop_flagged(text):
     return " ".join(s for s in sentences if not FORBIDDEN.search(s)).strip()
 
 
+ITEM_TEXT = re.compile(
+    r'\{\s*"candidate"\s*:\s*"?(\d+)"?\s*,\s*"headline"\s*:\s*"(.*?)"\s*,\s*"summary"\s*:\s*"(.*?)"\s*,\s*"why"\s*:\s*"(.*?)"\s*\}',
+    re.S,
+)
+
+
+def lenient_items(text):
+    """Items from text that is almost JSON: the model sometimes leaves inner double quotes unescaped
+    (e.g. @Value("#{...}")), which breaks json.loads. The field markers are enough to cut the text apart."""
+    unescape_json = lambda t: t.replace('\\"', '"').replace("\\n", "\n").replace("\\\\", "\\")
+    return [
+        {"candidate": int(c), "headline": unescape_json(h), "summary": unescape_json(sm), "why": unescape_json(w)}
+        for c, h, sm, w in ITEM_TEXT.findall(text)
+    ]
+
+
 def as_items(value, name):
     """The model's items as a list of dicts. Haiku sometimes returns the array as a JSON string or its elements as
     JSON strings (that crashed a live run with "'str' object has no attribute 'get'")."""
@@ -468,13 +484,13 @@ def as_items(value, name):
         try:
             value = json.loads(value)
         except ValueError:
-            value = []
+            value = lenient_items(value)
     for i in value if isinstance(value, list) else []:
         if isinstance(i, str):
             try:
                 i = json.loads(i)
             except ValueError:
-                continue
+                i = (lenient_items(i) or [None])[0]
         if isinstance(i, dict):
             out.append(i)
     if out != original:

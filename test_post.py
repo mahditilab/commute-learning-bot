@@ -1,0 +1,27 @@
+#!/usr/bin/env python3
+"""Regression checks for malformed model output (run: python test_post.py). No network, no LLM."""
+import json
+
+import post
+
+ITEM = {"candidate": 2, "headline": "عنوان", "summary": "خلاصه.", "why": "دلیل."}
+
+# 2026-10-23 incident: the model returned an item list as TEXT with unescaped inner quotes, so json.loads
+# failed and (before the fix) the iteration over characters raised "'str' object has no attribute 'get'".
+tricky = '[{"candidate": 4, "headline": "الف", "summary": "ب", "why": "با @Value("#{jobParameters[\'x\']}") بنویسید."}, ' \
+         '{"candidate": 5, "headline": "ج", "summary": "د", "why": "ه"}]'
+try:
+    json.loads(tricky)
+    raise SystemExit("test data should not be valid JSON")
+except ValueError:
+    pass
+items = post.as_items(tricky, "java_items")
+assert [i["candidate"] for i in items] == [4, 5], items
+assert '@Value("#{jobParameters' in items[0]["why"], "inner quotes must survive"
+
+assert post.as_items([ITEM], "x") == [ITEM]                              # clean list is untouched
+assert post.as_items(json.dumps([ITEM]), "x") == [ITEM]                  # whole array sent as a JSON string
+assert post.as_items([json.dumps(ITEM)], "x") == [ITEM]                  # elements sent as JSON strings
+assert post.as_items("no json here", "x") == []                          # unusable text -> nothing, no crash
+assert post.as_items(None, "x") == [] and post.as_items(5, "x") == []    # wrong types -> nothing, no crash
+print("ok")
