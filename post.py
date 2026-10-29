@@ -556,7 +556,9 @@ def call_llm(content, tool):
             "model": LLM_MODEL,
             "max_tokens": 8000,
             "tools": [tool],
-            "tool_choice": {"type": "tool", "name": tool["name"]},
+            # Haiku: forced tool call. Sonnet 5.5 rejects forced tool_choice ("not supported for this model"), so other
+            # models get "auto"; the prompt tells them to call the tool, and no tool call means the board fails.
+            "tool_choice": {"type": "tool", "name": tool["name"]} if "haiku" in LLM_MODEL else {"type": "auto"},
             "messages": [{"role": "user", "content": content}],
         },
         timeout=120,
@@ -564,7 +566,9 @@ def call_llm(content, tool):
     if not r.ok:
         raise RuntimeError(f"Anthropic API {r.status_code}: {r.text[:300]}")
     data = r.json()
-    result = next(b["input"] for b in data["content"] if b["type"] == "tool_use")
+    result = next((b["input"] for b in data["content"] if b["type"] == "tool_use"), None)
+    if result is None:
+        raise ValueError(f"{LLM_MODEL} answered without calling the tool (stop={data.get('stop_reason')})")
     global LAST_RAW
     LAST_RAW = result
     if MODE == "dry-run":  # full transparency in the (private) Actions log; never in test/live
