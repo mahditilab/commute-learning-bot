@@ -32,4 +32,6 @@ for verb in ("فعال کرده است.", "به وضعیت عمومی رسیده
 assert post.restore_names("چمث پالیهاپیتیا می‌گوید", names) == "Chamath Palihapitiya می‌گوید"
 assert post.restore_names("براندون تامس با Claude", names) == "Brandon Thomas با Claude"
 assert post.drop_flagged("نویسندگان مشکلات را بیان می‌کنند. کش سریع است.") == "کش سریع است."
+assert post.drop_flagged("این پست روش‌هایی را معرفی می‌کند. eBPF سریع است.") == "eBPF سریع است."
+assert post.drop_flagged("در این پست، GKE سریع‌تر شد.") == "GKE سریع‌تر شد."
 print("ok")
