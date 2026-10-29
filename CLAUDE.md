@@ -27,6 +27,7 @@ A GitHub Actions cron job posts ONE Persian-language news message per day to Tel
 |---|---|
 | `dry-run` | prints the full LLM prompt, the raw LLM response (tool input JSON), input/output/total tokens, then the final message, in the Actions log; sends nothing (default for manual runs and local runs). test/live runs print only the final message. |
 | `test` | posts to the channel `@daily_persian_tech_news` |
+| (input `model`) | optional, manual runs only: overrides `LLM_MODEL` (e.g. `claude-sonnet-5-5`) for a side-by-side comparison; empty = `claude-haiku-5-5`. The schedule never sets it. |
 | `live` | posts to group `@Java_Talks_IR`, topic (message_thread_id) `18988`. The cron always runs `live`. |
 
 Secrets (repo secrets, never print them): `TELEGRAM_BOT_TOKEN` (the bot is admin in the channel and a member of the group) and `LLM_API_KEY` (Anthropic API key; the account needed credits added once).
@@ -55,6 +56,7 @@ gh run view $ID --repo mahditilab/commute-learning-bot --log | sed -n '/MODE: dr
 ## Persian / RTL rules (hard-won, keep them)
 - Telegram picks text direction from the first strong character, so EVERY headline/summary/why/takeaway must start with a Persian word. `rtl()` prefixes U+200F as a safety net when the model slips (e.g. a headline that begins with a Latin person name).
 - One polite formal register (no colloquial "داره", no "کن" endings). Latin letters only for product/company/library/language names and people's names. Abbreviations get spelled out in Persian first, e.g. "مالکیت فکری (IP)" (a bare "IP" reads as IP address to developers). A small glossary lives in `BOARD_PROMPT`.
+- "Explain, don't translate" (2026-10-29): Haiku coined literal Persian compounds for jargon ("جهان‌ساز", "جهان‌های قابل تغییر" for a world model) and wrote "با دستور متنی جهان را تغییر دهد". The prompt now forbids coining Persian compounds for English terms (keep the term in Latin and explain it) and carries one bad/good example. `fix_script()` turns a standalone "بۀ" into "به".
 - Jalali date is computed in `jalali()`/`fa_date()` (stdlib only; 2026-10-17 = Saturday 25 Mehr 1405).
 
 ## Token use / cost

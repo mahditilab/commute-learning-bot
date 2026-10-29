@@ -34,4 +34,6 @@ assert post.restore_names("براندون تامس با Claude", names) == "Bran
 assert post.drop_flagged("نویسندگان مشکلات را بیان می‌کنند. کش سریع است.") == "کش سریع است."
 assert post.drop_flagged("این پست روش‌هایی را معرفی می‌کند. eBPF سریع است.") == "eBPF سریع است."
 assert post.drop_flagged("در این پست، GKE سریع‌تر شد.") == "GKE سریع‌تر شد."
+assert post.fix_script("Google Genie 4 بۀ جهان می‌رسد") == "Google Genie 4 به جهان می‌رسد"
+assert post.fix_script("خانۀ ما") == "خانۀ ما"  # ۀ at the end of a longer word stays
 print("ok")

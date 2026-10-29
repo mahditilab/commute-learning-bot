@@ -10,6 +10,10 @@ on:
         type: choice
         options: [dry-run, test, live]
         default: dry-run
+      model:
+        description: optional model override for comparison runs (empty = claude-haiku-5-5)
+        type: string
+        default: ''
 
 jobs:
   post:
@@ -28,3 +32,4 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
           MODE: ${{ inputs.mode || 'live' }}
+          LLM_MODEL: ${{ inputs.model }}

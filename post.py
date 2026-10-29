@@ -86,7 +86,7 @@ BODY_MAX = 2500  # chars of article text given to the LLM per article
 TEXT_MAX = 4096  # Telegram message limit
 
 LLM_KEY = os.environ.get("LLM_API_KEY", "")
-LLM_MODEL = "claude-haiku-5-5"
+LLM_MODEL = os.environ.get("LLM_MODEL") or "claude-haiku-5-5"  # override only for manual comparison runs
 ITEM_SCHEMA = {
     "type": "object",
     "properties": {
@@ -129,6 +129,8 @@ Rules:
 - Write people's names ONLY in Latin letters, full name when known (Chamath Palihapitiya, Brandon Thomas), in headlines too. Never transliterate a name into Persian (wrong: چمث پالیهاپیتیا) and never mix Persian and Latin letters inside one word.
 - Never attribute a talk, article or idea to a person unless the text explicitly says that person gave or wrote it. Never invent names.
 - JavaDoc, Javadoc and similar tool names stay in Latin letters (never جاوادوک).
+- Explain, don't translate: describe what a thing does in plain everyday Persian. Never coin a Persian compound for an English technical term (wrong: جهان‌ساز، جهان‌های قابل تغییر). If no common Persian word exists, keep the English term in Latin letters and explain it in a few words the first time, e.g. «مدل جهان (world model): مدلی که از روی متن یک محیط مجازی قابل کاوش می‌سازد».
+- Example. Source: "Genie 4 is a world model; users can change the world in real time with a prompt." Bad: «کاربر می‌تواند با دستور متنی جهان را در لحظه تغییر دهد». Good: «کاربر می‌تواند با نوشتن یک دستور، همان لحظه صحنهٔ مجازی را تغییر دهد».
 - To say something was made with a model, write «با Claude Opus 5.5» (with the model), never «با دستور Claude Opus 5.5» (that means 'with the command').
 - Every sentence must be complete, grammatical Persian. If you cannot express an idea clearly in Persian, rephrase it simply or leave it out.
 - EVERY headline, summary, why and takeaway MUST start with a Persian word, never with a Latin word, digit or symbol (so the text reads right to left).
@@ -447,6 +449,7 @@ def fix_script(text, sources=""):
         return tail
 
     text = re.sub(r"(?<![\u0622-\u06CC\w])([\u0622-\u06CC]{1,2})([A-Za-z]+)", glued, text)
+    text = re.sub(r"(?<![\u0622-\u06CC])بۀ(?![\u0622-\u06CC])", "به", text)  # the model sometimes writes بۀ for به
     return MONTH.sub(lambda m: EN_MONTHS[(m.group(1) or m.group(2)).capitalize()], text)
 
 
@@ -568,7 +571,7 @@ def call_llm(content, tool):
         u = data["usage"]
         print(f"===== PROMPT ({len(content)} chars) =====\n{content}")
         print(f"===== RAW RESPONSE (tool input, stop={data.get('stop_reason')}) =====\n{json.dumps(result, ensure_ascii=False, indent=2)}")
-        print(f"===== TOKENS: {u['input_tokens']} input + {u['output_tokens']} output = {u['input_tokens'] + u['output_tokens']} total =====")
+        print(f"===== TOKENS ({LLM_MODEL}): {u['input_tokens']} input + {u['output_tokens']} output = {u['input_tokens'] + u['output_tokens']} total =====")
     return result
 
 
