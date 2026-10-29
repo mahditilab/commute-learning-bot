@@ -86,7 +86,7 @@ BODY_MAX = 2500  # chars of article text given to the LLM per article
 TEXT_MAX = 4096  # Telegram message limit
 
 LLM_KEY = os.environ.get("LLM_API_KEY", "")
-LLM_MODEL = os.environ.get("LLM_MODEL") or "claude-haiku-5-5"  # override only for manual comparison runs
+LLM_MODEL = os.environ.get("LLM_MODEL") or "claude-sonnet-5-5"  # user switched from Haiku on 2026-10-29 for better Persian; override only for manual comparison runs
 ITEM_SCHEMA = {
     "type": "object",
     "properties": {
@@ -551,17 +551,21 @@ def call_llm(content, tool):
     _llm_calls += 1
     r = requests.post(
         "https://api.anthropic.com/v1/messages",
-        headers={"x-api-key": LLM_KEY, "anthropic-version": "2023-06-01"},
+        headers={"x-api-key": LLM_KEY, "anthropic-version": "2023-06-01",
+                 # server-side refusal fallback (Sonnet 5.5, Claude API): a declined request is re-run on another model
+                 # inside this same request, so the one-call rule still holds. Haiku 5.5 has no server-side fallback.
+                 **({"anthropic-beta": "server-side-fallback-2026-07-01"} if "sonnet-5-5" in LLM_MODEL else {})},
         json={
             "model": LLM_MODEL,
-            "max_tokens": 8000,
+            **({"fallbacks": "default"} if "sonnet-5-5" in LLM_MODEL else {}),
+            "max_tokens": 16000,  # Sonnet's thinking counts toward max_tokens (one run used 6k output tokens)
             "tools": [tool],
             # Haiku: forced tool call. Sonnet 5.5 rejects forced tool_choice ("not supported for this model"), so other
             # models get "auto"; the prompt tells them to call the tool, and no tool call means the board fails.
             "tool_choice": {"type": "tool", "name": tool["name"]} if "haiku" in LLM_MODEL else {"type": "auto"},
             "messages": [{"role": "user", "content": content}],
         },
-        timeout=120,
+        timeout=300,  # thinking makes Sonnet slower than Haiku
     )
     if not r.ok:
         raise RuntimeError(f"Anthropic API {r.status_code}: {r.text[:300]}")

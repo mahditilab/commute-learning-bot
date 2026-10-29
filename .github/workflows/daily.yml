@@ -11,7 +11,7 @@ on:
         options: [dry-run, test, live]
         default: dry-run
       model:
-        description: optional model override for comparison runs (empty = claude-haiku-5-5)
+        description: optional model override for comparison runs (empty = claude-sonnet-5-5)
         type: string
         default: ''
 
