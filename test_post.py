@@ -24,4 +24,12 @@ assert post.as_items(json.dumps([ITEM]), "x") == [ITEM]                  # whole
 assert post.as_items([json.dumps(ITEM)], "x") == [ITEM]                  # elements sent as JSON strings
 assert post.as_items("no json here", "x") == []                          # unusable text -> nothing, no crash
 assert post.as_items(None, "x") == [] and post.as_items(5, "x") == []    # wrong types -> nothing, no crash
+# 2026-10-29 live post: "کرده است" / "رسیده است" (krdhst / rsdhst) were swapped for "Red Hat" (rdht) because a
+# whole window was compared as one skeleton. Names are now matched word by word.
+names = ["Red Hat", "Chamath Palihapitiya", "Brandon Thomas"]
+for verb in ("فعال کرده است.", "به وضعیت عمومی رسیده است.", "دسته‌بندی کرده است."):
+    assert post.restore_names(verb, names) == verb, post.restore_names(verb, names)
+assert post.restore_names("چمث پالیهاپیتیا می‌گوید", names) == "Chamath Palihapitiya می‌گوید"
+assert post.restore_names("براندون تامس با Claude", names) == "Brandon Thomas با Claude"
+assert post.drop_flagged("نویسندگان مشکلات را بیان می‌کنند. کش سریع است.") == "کش سریع است."
 print("ok")
