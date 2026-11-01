@@ -1,8 +1,14 @@
 name: Daily Telegram Post
+# The mode is part of the run name so the guard below can find today's live posts.
+run-name: Daily post (${{ inputs.mode || 'live' }})
 
 on:
   schedule:
+    # GitHub scheduled runs are best effort: they can start hours late or be dropped (2026-10-31 started 6h late,
+    # 2026-11-01 never started). The second trigger is a backup; the guard step makes it a no-op once a live post
+    # has succeeded today.
     - cron: '30 4 * * *'     # daily 08:00 Iran time (UTC+3:30, no DST)
+    - cron: '30 5 * * *'     # backup, 09:00 Iran time
   workflow_dispatch:         # manual trigger for testing
     inputs:
       mode:
@@ -15,19 +21,45 @@ on:
         type: string
         default: ''
 
+# Two late triggers can fire together: run them one after the other so the second one's guard sees the first.
+concurrency:
+  group: daily-post-${{ inputs.mode || 'live' }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  actions: read   # the guard lists this workflow's runs
+
 jobs:
   post:
     runs-on: ubuntu-latest
     steps:
+      - name: Skip if today's live post already went out
+        id: guard
+        if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          today=$(date -u +%F)
+          done=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow daily.yml --status success --limit 30 \
+            --json displayTitle,createdAt,databaseId \
+            --jq "[.[] | select(.createdAt | startswith(\"$today\")) | select(.displayTitle | contains(\"(live)\")) | select(.databaseId != $GITHUB_RUN_ID)] | length")
+          echo "successful live posts today before this run: $done"
+          echo "skip=$([ "$done" -gt 0 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+
       - uses: actions/checkout@v4
+        if: steps.guard.outputs.skip != 'true'
 
       - uses: actions/setup-python@v5
+        if: steps.guard.outputs.skip != 'true'
         with:
           python-version: '3.12'
 
       - run: pip install requests
+        if: steps.guard.outputs.skip != 'true'
 
       - run: python post.py
+        if: steps.guard.outputs.skip != 'true'
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
