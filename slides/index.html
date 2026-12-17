@@ -37,8 +37,7 @@
     padding: clamp(24px, 6vw, 96px); padding-bottom: clamp(56px, 8vh, 96px);
     max-width: 1280px; margin: 0 auto;
   }
-  .slide.active { display: flex; animation: in .25s ease-out; }
-  @keyframes in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+  .slide.active { display: flex; }
 
   .kicker { color: var(--accent); font-weight: 600; letter-spacing: .08em; text-transform: uppercase; font-size: clamp(12px, 1.2vw, 15px); margin: 0 0 12px; }
   h1 { font-size: clamp(36px, 6vw, 76px); line-height: 1.04; margin: 0 0 20px; font-weight: 800; letter-spacing: -.02em; }
@@ -92,7 +91,7 @@
 
   @media print {
     body { overflow: visible; }
-    .slide { display: flex !important; position: relative; height: 100vh; page-break-after: always; animation: none; }
+    .slide { display: flex !important; position: relative; height: 100vh; page-break-after: always; }
     .hud, .bar, .hint { display: none; }
   }
 </style>
