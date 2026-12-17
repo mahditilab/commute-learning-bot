@@ -20,6 +20,7 @@ A GitHub Actions cron job posts ONE Persian-language news message per day to Tel
 - `post.py`: everything (fetch, LLM, repair, format, send). Only dependency: `requests`.
 - `.github/workflows/daily.yml`: cron + `workflow_dispatch` with input `mode`.
 - `test_post.py`: offline regression checks for malformed model output.
+- `slides/index.html`: a self-contained slide deck about the bot (keyboard, swipe, dark mode, print to PDF). Published to GitHub Pages (https://mahditilab.github.io/commute-learning-bot/) by `.github/workflows/pages.yml` on every push that touches `slides/`. The repo was made public on 2026-12-17 so Pages works on the free plan (history scanned for secrets first: none).
 - `README.md`: setup for humans. This file: context for Claude.
 
 ## Modes (`MODE` env var, workflow input `mode`)

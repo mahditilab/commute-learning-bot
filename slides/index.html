@@ -1,0 +1,383 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Commute Learning Bot</title>
+<meta name="description" content="How a daily Persian developer-news bot for Telegram works: feeds, one Claude call, repair in code, reliable scheduling.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800&family=JetBrains+Mono:wght@400;600&family=Vazirmatn:wght@400;700&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #f7f6f2; --fg: #1d1d1f; --muted: #5d5d66; --line: #dcd9d0;
+    --card: #ffffff; --accent: #0f766e; --accent-soft: #ccebe7; --warn: #b45309; --bad: #b91c1c; --good: #15803d;
+    --code-bg: #efece4;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #121315; --fg: #ececef; --muted: #a3a3ad; --line: #2c2e33;
+      --card: #1b1c20; --accent: #2dd4bf; --accent-soft: #123f3b; --warn: #f59e0b; --bad: #f87171; --good: #4ade80;
+      --code-bg: #22242a;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #121315; --fg: #ececef; --muted: #a3a3ad; --line: #2c2e33;
+    --card: #1b1c20; --accent: #2dd4bf; --accent-soft: #123f3b; --warn: #f59e0b; --bad: #f87171; --good: #4ade80;
+    --code-bg: #22242a;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); }
+  body { font-family: Inter, system-ui, -apple-system, "Segoe UI", sans-serif; overflow: hidden; }
+  code, .mono { font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace; }
+
+  .deck { position: relative; height: 100vh; height: 100dvh; }
+  .slide {
+    position: absolute; inset: 0; display: none; flex-direction: column; justify-content: center;
+    padding: clamp(24px, 6vw, 96px); padding-bottom: clamp(56px, 8vh, 96px);
+    max-width: 1280px; margin: 0 auto;
+  }
+  .slide.active { display: flex; animation: in .25s ease-out; }
+  @keyframes in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+
+  .kicker { color: var(--accent); font-weight: 600; letter-spacing: .08em; text-transform: uppercase; font-size: clamp(12px, 1.2vw, 15px); margin: 0 0 12px; }
+  h1 { font-size: clamp(36px, 6vw, 76px); line-height: 1.04; margin: 0 0 20px; font-weight: 800; letter-spacing: -.02em; }
+  h2 { font-size: clamp(28px, 4vw, 50px); line-height: 1.1; margin: 0 0 28px; font-weight: 800; letter-spacing: -.01em; }
+  p, li { font-size: clamp(17px, 1.9vw, 24px); line-height: 1.5; }
+  p.lead { font-size: clamp(19px, 2.3vw, 30px); color: var(--muted); max-width: 46ch; margin: 0; }
+  ul { margin: 0; padding-left: 1.1em; }
+  li { margin: .35em 0; }
+  li::marker { color: var(--accent); }
+  .muted { color: var(--muted); }
+  .small { font-size: clamp(14px, 1.4vw, 18px); }
+
+  .grid { display: grid; gap: clamp(12px, 2vw, 24px); }
+  .g2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .g3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  @media (max-width: 760px) { .g2, .g3 { grid-template-columns: 1fr; } }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: clamp(14px, 2vw, 24px); }
+  .card h3 { margin: 0 0 8px; font-size: clamp(18px, 2vw, 26px); }
+  .card p, .card li { font-size: clamp(15px, 1.55vw, 20px); margin: .3em 0; }
+
+  /* pipeline diagram */
+  .flow { display: flex; align-items: stretch; gap: 0; flex-wrap: wrap; }
+  .step { flex: 1 1 140px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; position: relative; margin: 6px 22px 6px 0; }
+  .step:not(:last-child)::after { content: "→"; position: absolute; right: -20px; top: 50%; transform: translateY(-50%); color: var(--accent); font-weight: 800; font-size: 20px; }
+  .step b { display: block; font-size: clamp(15px, 1.6vw, 20px); }
+  .step span { color: var(--muted); font-size: clamp(13px, 1.3vw, 16px); }
+  .step.hl { border-color: var(--accent); background: var(--accent-soft); }
+
+  .fa { font-family: Vazirmatn, Tahoma, sans-serif; direction: rtl; text-align: right; line-height: 1.9; }
+  .quote { border-inline-start: 4px solid var(--accent); padding: 4px 16px; margin: 10px 0; }
+  .bad { color: var(--bad); } .good { color: var(--good); } .warn { color: var(--warn); }
+  .tag { display: inline-block; font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 99px; background: var(--accent-soft); color: var(--accent); margin-bottom: 8px; }
+  .tag.bad { background: color-mix(in srgb, var(--bad) 15%, transparent); color: var(--bad); }
+  .tag.good { background: color-mix(in srgb, var(--good) 15%, transparent); color: var(--good); }
+  code.inline { background: var(--code-bg); padding: 1px 6px; border-radius: 6px; font-size: .88em; }
+  pre { background: var(--code-bg); border-radius: 12px; padding: 14px 18px; overflow-x: auto; font-size: clamp(12px, 1.3vw, 16px); line-height: 1.55; margin: 0; }
+
+  table { border-collapse: collapse; width: 100%; font-size: clamp(15px, 1.6vw, 21px); }
+  th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; }
+  .big { font-size: clamp(34px, 5vw, 64px); font-weight: 800; line-height: 1; }
+
+  /* chrome */
+  .bar { position: fixed; left: 0; top: 0; height: 4px; background: var(--accent); transition: width .2s; z-index: 5; }
+  .hud { position: fixed; bottom: 16px; left: 0; right: 0; display: flex; justify-content: center; gap: 10px; align-items: center; z-index: 5; }
+  .hud button { background: var(--card); color: var(--fg); border: 1px solid var(--line); border-radius: 99px; width: 40px; height: 40px; font-size: 18px; cursor: pointer; }
+  .hud button:hover { border-color: var(--accent); }
+  .hud .count { color: var(--muted); font-size: 14px; min-width: 64px; text-align: center; font-variant-numeric: tabular-nums; }
+  .hint { position: fixed; bottom: 22px; right: 20px; color: var(--muted); font-size: 12px; z-index: 5; }
+  @media (max-width: 760px) { .hint { display: none; } body { overflow: auto; } }
+
+  @media print {
+    body { overflow: visible; }
+    .slide { display: flex !important; position: relative; height: 100vh; page-break-after: always; animation: none; }
+    .hud, .bar, .hint { display: none; }
+  }
+</style>
+</head>
+<body>
+<div class="bar" id="bar"></div>
+<main class="deck" id="deck">
+
+  <!-- 1 -->
+  <section class="slide">
+    <p class="kicker">Commute Learning Bot</p>
+    <h1>Daily developer news,<br>in Persian, on Telegram</h1>
+    <p class="lead">One message every morning at 08:00 Tehran time: fresh AI, Java and cloud news, written so you learn without opening a single link.</p>
+  </section>
+
+  <!-- 2 -->
+  <section class="slide">
+    <p class="kicker">The goal</p>
+    <h2>Read it on the bus, learn something real</h2>
+    <div class="grid g3">
+      <div class="card"><h3>One message a day</h3><p>Up to 3 AI, 4 Java and 3 cloud items, each with a summary and a "why it matters" line.</p></div>
+      <div class="card"><h3>Persian, not translated</h3><p>Natural formal Persian that explains concepts. Names and product names stay in Latin letters.</p></div>
+      <div class="card"><h3>No links needed</h3><p>Readers on their commute won't open articles, so the text itself has to teach.</p></div>
+    </div>
+  </section>
+
+  <!-- 3 -->
+  <section class="slide">
+    <p class="kicker">Architecture</p>
+    <h2>Six steps, one Python file</h2>
+    <div class="flow">
+      <div class="step"><b>Trigger</b><span>cron-job.org at 08:00 Tehran</span></div>
+      <div class="step"><b>GitHub Actions</b><span>runs <code class="inline">post.py</code></span></div>
+      <div class="step"><b>Collect</b><span>26 sources, last 24 h only</span></div>
+      <div class="step hl"><b>One Claude call</b><span>Sonnet 5.5, structured output</span></div>
+      <div class="step"><b>Repair</b><span>fix the model's mistakes in code</span></div>
+      <div class="step"><b>Telegram</b><span>HTML message to the group</span></div>
+    </div>
+    <p class="muted small" style="margin-top:24px">Only dependency: <code class="inline">requests</code>. Secrets: Telegram bot token and Anthropic API key, both stored as GitHub repository secrets.</p>
+  </section>
+
+  <!-- 4 -->
+  <section class="slide">
+    <p class="kicker">Sources</p>
+    <h2>Three sections, fresh items only</h2>
+    <div class="grid g3">
+      <div class="card"><span class="tag">🤖 AI and agents</span><p>AI Daily Brief, Simon Willison, Martin Fowler, Claude and GitHub YouTube channels</p></div>
+      <div class="card"><span class="tag">☕ Java and Spring</span><p>Inside Java, Spring, Foojay, IntelliJ IDEA, InfoQ, Quarkus, LangChain4j and Spring AI releases, Baeldung</p></div>
+      <div class="card"><span class="tag">☁️ Cloud</span><p>AWS, Azure and Google Cloud blogs and release notes, plus Iranian providers ParsPack, Chabokan and Liara</p></div>
+    </div>
+    <p class="muted small" style="margin-top:20px">At most 2 items per feed so one busy blog can't crowd out the rest. General-interest feeds pass a topic filter first.</p>
+  </section>
+
+  <!-- 5 -->
+  <section class="slide">
+    <p class="kicker">Hard rules</p>
+    <h2>Two rules shape everything</h2>
+    <div class="grid g2">
+      <div class="card">
+        <h3>One LLM call per run</h3>
+        <p>No retries, no second pass. The code refuses a second call. Quality problems are fixed in the prompt or in code.</p>
+        <p class="muted small">Keeps cost and behaviour predictable.</p>
+      </div>
+      <div class="card">
+        <h3>Only the last 24 hours</h3>
+        <p>Every item must be fresh. Feeds that only give a date count for yesterday and today. Nothing fresh means nothing is posted.</p>
+        <p class="muted small">An old-news fallback would break the promise.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- 6 -->
+  <section class="slide">
+    <p class="kicker">The single Claude call</p>
+    <h2>Structured output, not free text</h2>
+    <div class="grid g2">
+      <div>
+        <ul>
+          <li>All candidates go into one prompt, each with an <b>ID</b>, section, source and date</li>
+          <li>A tool schema per section: <code class="inline">ai_items</code>, <code class="inline">java_items</code>, <code class="inline">cloud_items</code>, <code class="inline">takeaway</code></li>
+          <li>Items point to candidates by ID, never by a copied URL</li>
+          <li>Style rules in the prompt: formal register, explain don't translate, Latin names</li>
+        </ul>
+      </div>
+      <pre>{
+  "java_items": [{
+    "candidate": 4,
+    "headline": "…",
+    "summary": "…",
+    "why": "…"
+  }],
+  "takeaway": "…"
+}</pre>
+    </div>
+  </section>
+
+  <!-- 7 -->
+  <section class="slide">
+    <p class="kicker">Repair layer</p>
+    <h2>The model makes mistakes. Code fixes them.</h2>
+    <div class="grid g2">
+      <div class="card"><span class="tag bad">Broken JSON</span><p>A list came back as text with unescaped quotes. A lenient parser cuts it apart by field markers.</p></div>
+      <div class="card"><span class="tag bad">Names in Persian letters</span><p>"چمث پالیهاپیتیا" becomes "Chamath Palihapitiya" by comparing consonant skeletons, word by word.</p></div>
+      <div class="card"><span class="tag bad">Talking about the source</span><p>Phrases like "this post says" are cut, so the text states the facts directly.</p></div>
+      <div class="card"><span class="tag bad">Missing fields</span><p>Items without an ID are matched to the candidate sharing the most words.</p></div>
+    </div>
+  </section>
+
+  <!-- 8 -->
+  <section class="slide">
+    <p class="kicker">A bug worth remembering</p>
+    <h2>When "کرده است" became "Red Hat"</h2>
+    <div class="grid g2">
+      <div>
+        <p>The name repair compared whole phrases as one consonant skeleton. <span class="mono">krdhst</span> scored 0.80 against <span class="mono">rdht</span>, exactly the threshold.</p>
+        <p class="muted">Fix: match a name word by word, same first consonant, plus a regression test with the three broken sentences.</p>
+      </div>
+      <div class="card fa">
+        <span class="tag bad" dir="ltr">Posted</span>
+        <p>نسخه 2.1.0-RC1 این قابلیت را برای چند مدل اصلی فعال <span class="bad">Red Hat</span>.</p>
+        <span class="tag good" dir="ltr">Fixed</span>
+        <p>نسخه 2.1.0-RC1 این قابلیت را برای چند مدل اصلی فعال <span class="good">کرده است</span>.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- 9 -->
+  <section class="slide">
+    <p class="kicker">Persian and RTL</p>
+    <h2>Right to left is a first-character problem</h2>
+    <div class="grid g2">
+      <div>
+        <ul>
+          <li>Telegram picks direction from the <b>first strong character</b>, so every line must start with a Persian word</li>
+          <li>Safety net: an invisible right-to-left mark when the model slips</li>
+          <li>Jalali date computed in code, no library</li>
+          <li>Abbreviations spelled out: <span class="fa" style="display:inline">مالکیت فکری</span> (IP), never a bare "IP"</li>
+        </ul>
+      </div>
+      <div class="card fa">
+        <p>🗞 <b>اخبار روز توسعه‌دهندگان · پنج‌شنبه ۷ آبان</b></p>
+        <p>🤖 <b>هوش مصنوعی و عامل‌ها</b></p>
+        <p>🔹 <b>مدل جدید Genie 4 صحنهٔ مجازی زنده می‌سازد</b></p>
+        <p class="small">مدل Genie 4 از Google یک مدل جهان (world model) است: مدلی که از روی متن یک محیط مجازی قابل کاوش می‌سازد.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- 10 -->
+  <section class="slide">
+    <p class="kicker">Model choice</p>
+    <h2>Haiku translated words. Sonnet explains ideas.</h2>
+    <div class="grid g2">
+      <div class="card fa">
+        <span class="tag bad" dir="ltr">Haiku 5.5</span>
+        <p class="quote">کاربر می‌تواند با دستور متنی جهان را در لحظه تغییر دهد.</p>
+        <p class="small muted" dir="ltr" style="text-align:left">Literal: "change the world in real time with a text command".</p>
+      </div>
+      <div class="card fa">
+        <span class="tag good" dir="ltr">Sonnet 5.5</span>
+        <p class="quote">کاربر با نوشتن یک دستور می‌تواند همان لحظه صحنه را تغییر دهد.</p>
+        <p class="small muted" dir="ltr" style="text-align:left">Natural: "type an instruction and the scene changes right away".</p>
+      </div>
+    </div>
+    <p class="muted small" style="margin-top:18px">Same day, same news, side-by-side dry runs. The switch kept the one-call rule.</p>
+  </section>
+
+  <!-- 11 -->
+  <section class="slide">
+    <p class="kicker">Cost</p>
+    <h2>About three dollars a month</h2>
+    <table>
+      <tr><th></th><th>Haiku 5.5</th><th>Sonnet 5.5</th></tr>
+      <tr><td>Price per 1M tokens (in / out)</td><td>$0.10 / $0.50</td><td>$2 / $10</td></tr>
+      <tr><td>Tokens per post</td><td>~18k in, ~3k out</td><td>~16k in, 6-8k out</td></tr>
+      <tr><td>Per post</td><td>~$0.003</td><td>~$0.10</td></tr>
+      <tr><td><b>Per month</b></td><td><b>~$0.10</b></td><td><b>~$3</b></td></tr>
+    </table>
+    <p class="muted small" style="margin-top:16px">Measured in October 2026. Sonnet's thinking tokens are billed as output.</p>
+  </section>
+
+  <!-- 12 -->
+  <section class="slide">
+    <p class="kicker">Reliability</p>
+    <h2>GitHub's scheduler is best effort</h2>
+    <div class="grid g2">
+      <div>
+        <ul>
+          <li>31 Oct: started <span class="warn">6 hours late</span></li>
+          <li>1 Nov: one trigger 7 hours late, the other <span class="bad">dropped</span></li>
+          <li>2 Nov: <span class="bad">no run at all</span></li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3>Now</h3>
+        <p><b>cron-job.org</b> calls the GitHub API at exactly 08:00 Tehran time.</p>
+        <p>Two GitHub schedules stay as backup. A guard skips them if a live post already succeeded today, so nothing is posted twice.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- 13 -->
+  <section class="slide">
+    <p class="kicker">Working on it safely</p>
+    <h2>Three modes, one habit</h2>
+    <table>
+      <tr><th>Mode</th><th>What happens</th></tr>
+      <tr><td><code class="inline">dry-run</code></td><td>Prints prompt, raw model output, tokens and the final message. Sends nothing.</td></tr>
+      <tr><td><code class="inline">test</code></td><td>Posts to a private test channel.</td></tr>
+      <tr><td><code class="inline">live</code></td><td>Posts to the group. Every scheduled run.</td></tr>
+    </table>
+    <p class="muted small" style="margin-top:16px">Habit: dry run first, read the real output, then test, then live. Offline regression tests cover the repair code.</p>
+  </section>
+
+  <!-- 14 -->
+  <section class="slide">
+    <p class="kicker">Lessons</p>
+    <h2>What this small bot taught</h2>
+    <div class="grid g2">
+      <div class="card"><h3>Don't trust the schema</h3><p>"Required" fields still go missing. Validate and repair every response.</p></div>
+      <div class="card"><h3>Fix in code, once</h3><p>Prompt rules alone were ignored. Deterministic repairs work every time.</p></div>
+      <div class="card"><h3>Test with real failures</h3><p>Every bug became a regression test built from the exact text that broke.</p></div>
+      <div class="card"><h3>Measure before you pay</h3><p>The model upgrade happened only after side-by-side output and a monthly cost.</p></div>
+    </div>
+  </section>
+
+  <!-- 15 -->
+  <section class="slide">
+    <p class="kicker">Thanks</p>
+    <h1>خبرهای هر روز،<br><span class="muted">for every commute.</span></h1>
+    <p class="lead">Read it daily in the Telegram group <b>@Java_Talks_IR</b>.</p>
+  </section>
+
+</main>
+
+<nav class="hud" aria-label="Slide navigation">
+  <button id="prev" aria-label="Previous slide">←</button>
+  <span class="count" id="count"></span>
+  <button id="next" aria-label="Next slide">→</button>
+  <button id="theme" aria-label="Toggle dark mode">◐</button>
+</nav>
+<div class="hint">← → or space · F for fullscreen</div>
+
+<script>
+  const slides = [...document.querySelectorAll(".slide")];
+  const bar = document.getElementById("bar"), count = document.getElementById("count");
+  let i = 0;
+
+  function show(n) {
+    i = Math.max(0, Math.min(slides.length - 1, n));
+    slides.forEach((s, k) => s.classList.toggle("active", k === i));
+    bar.style.width = ((i + 1) / slides.length * 100) + "%";
+    count.textContent = (i + 1) + " / " + slides.length;
+    if (location.hash !== "#" + (i + 1)) history.replaceState(null, "", "#" + (i + 1));
+  }
+
+  document.getElementById("prev").onclick = () => show(i - 1);
+  document.getElementById("next").onclick = () => show(i + 1);
+  document.getElementById("theme").onclick = () => {
+    const root = document.documentElement;
+    const dark = root.dataset.theme ? root.dataset.theme === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
+    root.dataset.theme = dark ? "light" : "dark";
+    try { localStorage.setItem("theme", root.dataset.theme); } catch (e) {}
+  };
+  try { const t = localStorage.getItem("theme"); if (t) document.documentElement.dataset.theme = t; } catch (e) {}
+
+  document.addEventListener("keydown", e => {
+    if (["ArrowRight", "PageDown", " ", "Enter"].includes(e.key)) { e.preventDefault(); show(i + 1); }
+    else if (["ArrowLeft", "PageUp", "Backspace"].includes(e.key)) { e.preventDefault(); show(i - 1); }
+    else if (e.key === "Home") show(0);
+    else if (e.key === "End") show(slides.length - 1);
+    else if (e.key.toLowerCase() === "f") document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.();
+  });
+
+  let x0 = null;
+  document.addEventListener("touchstart", e => { x0 = e.touches[0].clientX; }, { passive: true });
+  document.addEventListener("touchend", e => {
+    if (x0 === null) return;
+    const dx = e.changedTouches[0].clientX - x0;
+    if (Math.abs(dx) > 50) show(i + (dx < 0 ? 1 : -1));
+    x0 = null;
+  });
+
+  window.addEventListener("hashchange", () => show(parseInt(location.hash.slice(1), 10) - 1 || 0));
+  show(parseInt(location.hash.slice(1), 10) - 1 || 0);
+</script>
+</body>
+</html>

@@ -2,6 +2,8 @@
 
 Posts one Persian message a day to the Telegram group [@Java_Talks_IR](https://t.me/Java_Talks_IR) (topic `18988`): fresh news about AI, Java and cloud, written so readers learn something without opening the links.
 
+Slides: [mahditilab.github.io/commute-learning-bot](https://mahditilab.github.io/commute-learning-bot/) (source in `slides/`, published by `.github/workflows/pages.yml`).
+
 ## How it works
 
 ```mermaid
